@@ -1,11 +1,12 @@
 import type { ContentBlock, SessionState, TranscriptItem } from '@shared/protocol';
-import { ArrowDown, ChevronRight, Loader2 } from 'lucide-react';
+import { ArrowDown, ChevronRight, Loader2, Wrench } from 'lucide-react';
 import { memo, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ToolCard } from '@/components/ToolCard';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useT } from '@/i18n';
 import { Markdown } from '@/lib/markdown';
+import { visibleSegments, type WorkItem } from '@/lib/work-groups';
 import { useStore } from '@/store';
 
 const PAGE = 60;
@@ -29,7 +30,8 @@ export function Transcript({
   hiddenRef.current = hidden;
   const itemsLenRef = useRef(items.length);
   itemsLenRef.current = items.length;
-  const visible = hidden > 0 ? items.slice(-limit) : items;
+  const segments = visibleSegments(items, limit);
+  const lastSegment = segments.at(-1);
   const working = state.turn === 'working' || state.turn === 'awaitingPermission';
 
   const expand = () => {
@@ -80,10 +82,20 @@ export function Transcript({
             </Button>
           </div>
         )}
-        {visible.map((item) => (
-          <Item key={item.id} item={item} showThoughts={showThoughts} cwd={state.cwd} />
-        ))}
-        {working && (
+        {segments.map((segment) =>
+          segment.type === 'item' ? (
+            <Item key={segment.item.id} item={segment.item} />
+          ) : (
+            <WorkingSection
+              key={segment.key}
+              items={segment.items}
+              active={working && segment === lastSegment}
+              showThoughts={showThoughts}
+              cwd={state.cwd}
+            />
+          ),
+        )}
+        {working && lastSegment?.type !== 'work' && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
             {t('chat.working')}
@@ -107,16 +119,79 @@ export function Transcript({
   );
 }
 
-const Item = memo(function Item({
-  item,
+function WorkingSection({
+  items,
+  active,
   showThoughts,
   cwd,
 }: {
-  item: TranscriptItem;
+  items: WorkItem[];
+  active: boolean;
   showThoughts: boolean;
   cwd: string;
 }) {
   const t = useT();
+  const [manualOpen, setManualOpen] = useState<boolean>();
+  const open =
+    manualOpen ?? (active || (showThoughts && items.some((it) => it.kind === 'thought')));
+  return (
+    <Collapsible open={open} onOpenChange={setManualOpen} className="space-y-1.5">
+      <CollapsibleTrigger
+        data-testid="working-section"
+        className="flex min-h-11 w-full items-center gap-2 text-left text-sm text-muted-foreground"
+      >
+        {active ? (
+          <Loader2 className="size-4 shrink-0 animate-spin" />
+        ) : (
+          <Wrench className="size-4 shrink-0" />
+        )}
+        <span className="flex-1 font-medium">{active ? t('work.active') : t('work.done')}</span>
+        <ChevronRight
+          className={`size-4 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2.5 border-l-2 border-muted-foreground/20 pl-3">
+        {items.map((item) =>
+          item.kind === 'thought' ? (
+            <ThoughtItem key={item.id} item={item} showThoughts={showThoughts} />
+          ) : (
+            <ToolCard key={item.id} item={item} cwd={cwd} />
+          ),
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function ThoughtItem({
+  item,
+  showThoughts,
+}: {
+  item: Extract<TranscriptItem, { kind: 'thought' }>;
+  showThoughts: boolean;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(item.streaming || showThoughts);
+  useEffect(() => {
+    setOpen(item.streaming || showThoughts);
+  }, [item.streaming, showThoughts]);
+  if (!item.text.trim()) return null;
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground">
+        <ChevronRight className="size-4 transition-transform [[data-state=open]>&]:rotate-90" />
+        <span className={item.streaming ? 'animate-pulse' : ''}>
+          {item.streaming ? t('chat.thinking') : t('chat.thoughtDone')}
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-l-2 border-muted-foreground/30 pl-3 text-sm italic text-muted-foreground">
+        <Markdown text={item.text} />
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+const Item = memo(function Item({ item }: { item: Exclude<TranscriptItem, WorkItem> }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -133,27 +208,6 @@ const Item = memo(function Item({
           <Markdown text={item.text} />
         </div>
       );
-    case 'thought':
-      if (!item.text.trim()) return null;
-      return showThoughts ? (
-        <div className="rounded-lg border-l-2 border-muted-foreground/30 pl-3 text-sm italic text-muted-foreground">
-          <Markdown text={item.text} />
-        </div>
-      ) : (
-        <Collapsible>
-          <CollapsibleTrigger className="flex min-h-11 items-center gap-2 text-sm text-muted-foreground">
-            <ChevronRight className="size-4 transition-transform [[data-state=open]>&]:rotate-90" />
-            <span className={item.streaming ? 'animate-pulse' : ''}>
-              {item.streaming ? t('chat.thinking') : t('chat.thoughtDone')}
-            </span>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="border-l-2 border-muted-foreground/30 pl-3 text-sm italic text-muted-foreground">
-            <Markdown text={item.text} />
-          </CollapsibleContent>
-        </Collapsible>
-      );
-    case 'tool':
-      return <ToolCard item={item} cwd={cwd} />;
     case 'system':
       return (
         <div

@@ -22,6 +22,8 @@ test('fake agent home → session → prompt → permission → tool and usage',
     .first()
     .click();
   await expect(page.locator('[data-chip="usage"]')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Done — ./src has 3 entries.')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('working-section').last().click();
   await expect(page.getByText(/Edit src\/index\.ts|Read file|ls \.\/src/i).first()).toBeVisible({
     timeout: 20_000,
   });
@@ -274,10 +276,12 @@ test('long history renders the last page and expands on load earlier', async ({ 
   await page.getByText('Fix the flaky test').click();
   const earlier = page.getByRole('button', { name: /Cargar.*anteriores|Load.*earlier/i });
   await expect(earlier).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('working-section').last().dispatchEvent('click');
   // newest items rendered; oldest stay out of the DOM
   await expect(page.getByRole('button', { name: 'Filler call 80', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Filler call 1', exact: true })).toHaveCount(0);
   await earlier.dispatchEvent('click'); // no scroll — it would auto-expand
+  await expect(page.getByRole('button', { name: 'Filler call 80', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Filler call 1', exact: true })).toBeVisible();
   await expect(earlier).toHaveCount(0);
   // a double session.open would have replayed the history twice
