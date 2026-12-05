@@ -90,6 +90,33 @@ test('worked runs collapse separately and leave chat messages visible', async ({
   await expect(answer).toBeVisible();
 });
 
+test('streaming thoughts stay collapsed by default when Show thoughts is off', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('dp.prefs', JSON.stringify({ showThoughts: false, enterToSend: true }));
+  });
+  await page.goto(`${base}/#/`);
+  await startSession(page);
+  await page.locator('textarea').fill('THINK_HOLD');
+  await page.keyboard.press('Enter');
+  const section = page.getByTestId('working-section');
+  const thinking = page.getByRole('button', { name: /^(Thinking…|Pensando…)$/ });
+  const thought = page.getByText('Pondering deeply.');
+  await expect(section).toHaveText(/^(Working…|Trabajando…)$/);
+  await expect(thinking).toHaveAttribute('aria-expanded', 'false');
+  await expect(thought).toBeHidden();
+  await section.click();
+  await section.click();
+  await expect(section).toHaveAttribute('aria-expanded', 'true');
+  await thinking.click();
+  await expect(thought).toBeVisible();
+  await expect(page.getByText('Done thinking.')).toBeVisible({ timeout: 20_000 });
+  await expect(section).toHaveText(/^(Worked|Trabajó)$/);
+  await expect(page.getByRole('button', { name: /^(Reasoning|Razonamiento)$/ })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+});
+
 test('manually closed Working stays closed when the answer arrives', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('dp.prefs', JSON.stringify({ showThoughts: true, enterToSend: true }));

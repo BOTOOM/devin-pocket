@@ -171,10 +171,10 @@ function ThoughtItem({
   showThoughts: boolean;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(item.streaming || showThoughts);
+  const [open, setOpen] = useState(showThoughts);
   useEffect(() => {
-    setOpen(item.streaming || showThoughts);
-  }, [item.streaming, showThoughts]);
+    setOpen(showThoughts);
+  }, [showThoughts]);
   if (!item.text.trim()) return null;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
