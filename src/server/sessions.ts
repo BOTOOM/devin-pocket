@@ -95,6 +95,7 @@ export class SessionManager {
   private sideActive = new Set<string>();
   private hydrated = new Set<string>();
   private attached = new Set<string>();
+  private needsReplay = new Set<string>();
   private loadStats = new Map<
     string,
     { updates: number; events: number; pipelineMs: number; staged?: SessionState }
@@ -120,6 +121,16 @@ export class SessionManager {
           }
         }
       } else if (s.phase === 'restarting' || s.phase === 'error' || s.phase === 'starting') {
+        for (const id of this.hydrated) {
+          if (
+            s.phase === 'restarting' ||
+            this.agent.processModel === 'daemon' ||
+            this.active.has(id) ||
+            this.sideActive.has(id)
+          ) {
+            this.needsReplay.add(id);
+          }
+        }
         // the ACP connection is gone — pending permission RPCs would hang forever
         this.attached.clear();
         this.cancelAllPermissions();
@@ -369,24 +380,35 @@ export class SessionManager {
   }
 
   open(sessionId: string, cwd: string): Promise<SessionState> {
+    return this.attach(sessionId, cwd, false);
+  }
+
+  private attach(sessionId: string, cwd: string, reconnecting: boolean): Promise<SessionState> {
     // Clients can send duplicate session.open (effect re-runs, reconnects);
     // a second loadSession would replay the whole history into the same state.
     const pending = this.opening.get(sessionId);
     if (pending) return pending;
-    const p = this.doOpen(sessionId, cwd);
+    const p = this.doOpen(sessionId, cwd, reconnecting);
     this.opening.set(sessionId, p);
     const clear = () => this.opening.delete(sessionId);
     p.then(clear, clear);
     return p;
   }
 
-  private async doOpen(sessionId: string, cwd: string): Promise<SessionState> {
+  private async doOpen(
+    sessionId: string,
+    cwd: string,
+    reconnecting: boolean,
+  ): Promise<SessionState> {
     // a just-closed session may still have its session/close RPC in flight —
     // wait for it so it can't release the lock we're about to take.
     await this.closing.get(sessionId);
     const state = this.ensure(sessionId, cwd);
     const warm = this.hydrated.has(sessionId);
-    const resume = warm && this.agent.agentInfo?.caps.resumeSession === true;
+    const caps = this.agent.agentInfo?.caps;
+    const needsReplay = this.needsReplay.has(sessionId) || !reconnecting;
+    // Resume doesn't replay history. Refresh after a gap whenever load is available.
+    const resume = warm && caps?.resumeSession === true && (!needsReplay || !caps.loadSession);
     if (!warm) this.emitEvent(sessionId, { type: 'loading', loading: true });
     const stat = {
       updates: 0,
@@ -439,6 +461,7 @@ export class SessionManager {
       this.agent.trackOpen(sessionId, cwd);
       this.hydrated.add(sessionId);
       this.attached.add(sessionId);
+      if (!resume) this.needsReplay.delete(sessionId);
       if (stat.staged && attached.title) this.syncTitle(sessionId, attached.title);
     } finally {
       this.loadStats.delete(sessionId);
@@ -476,6 +499,7 @@ export class SessionManager {
     this.sessions.delete(sessionId);
     this.hydrated.delete(sessionId);
     this.attached.delete(sessionId);
+    this.needsReplay.delete(sessionId);
     this.echoExpect.delete(sessionId);
     this.sideActive.delete(sessionId);
     this.agent.untrack(sessionId);
@@ -829,7 +853,7 @@ export class SessionManager {
       if (this.agent.status.phase !== 'ready') return;
       if (!this.sessions.has(s.sessionId)) continue;
       try {
-        await this.open(s.sessionId, s.cwd);
+        await this.attach(s.sessionId, s.cwd, true);
       } catch (e) {
         this.log.warn(`reopen failed ${s.sessionId}: ${(e as Error).message}`);
       }

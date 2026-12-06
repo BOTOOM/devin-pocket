@@ -167,60 +167,75 @@ describe('ACP reconnect', () => {
     return state.items.map(({ id: _id, at: _at, ...item }) => item);
   }
 
-  it('recovers once from stdout EOF, without resending prompts or draining the queue', async () => {
-    vi.stubEnv('FAKE_AGENT_CLOSE_CHANNEL', '1');
-    try {
-      await withAgent(async (h) => {
-        const c = wsClient(h.port);
-        await c.waitFor((m) => m.type === 'hello');
-        const sid = 'recover-eof';
-        const before = await h.sessions.open(sid, process.cwd());
-        const statuses: string[] = [];
-        h.agent.onStatus((s) => statuses.push(s.phase));
-        h.sessions.enqueue(sid, [{ type: 'text', text: 'CLOSE_CHANNEL' }]);
-        const draft = h.sessions.enqueue(sid, [{ type: 'text', text: 'KEEP_QUEUED' }]);
-        if (process.platform === 'win32') {
-          // libuv won't close fd 1 on Windows; end the read stream while the child is still alive.
-          await c.waitFor(
+  it.each([false, true])(
+    'recovers once from stdout EOF without resending or draining (resume advertised: %s)',
+    async (advertisesResume) => {
+      vi.stubEnv('FAKE_AGENT_CLOSE_CHANNEL', '1');
+      if (advertisesResume) vi.stubEnv('FAKE_AGENT_RESUME', '1');
+      try {
+        await withAgent(async (h) => {
+          const c = wsClient(h.port);
+          await c.waitFor((m) => m.type === 'hello');
+          const sid = 'recover-eof';
+          const before = await h.sessions.open(sid, process.cwd());
+          const resume = vi.spyOn(h.agent, 'resumeSession');
+          if (advertisesResume) vi.stubEnv('FAKE_AGENT_REPLAY_ITEMS', '1');
+          const statuses: string[] = [];
+          h.agent.onStatus((s) => statuses.push(s.phase));
+          h.sessions.enqueue(sid, [{ type: 'text', text: 'CLOSE_CHANNEL' }]);
+          const draft = h.sessions.enqueue(sid, [{ type: 'text', text: 'KEEP_QUEUED' }]);
+          if (process.platform === 'win32') {
+            // libuv won't close fd 1 on Windows; end the read stream while the child is still alive.
+            await c.waitFor(
+              (m) =>
+                m.type === 'session.event' &&
+                m.sessionId === sid &&
+                m.event.type === 'agentChunk' &&
+                m.event.text === 'Closing channel',
+            );
+            const child = h.agent['child'];
+            if (!child?.pid || child.exitCode !== null) throw new Error('missing live ACP child');
+            child.stdout.push(null);
+          }
+          const reattached = await c.waitFor(
             (m) =>
-              m.type === 'session.event' &&
-              m.sessionId === sid &&
-              m.event.type === 'agentChunk' &&
-              m.event.text === 'Closing channel',
+              m.type === 'session.snapshot' &&
+              m.state.sessionId === sid &&
+              m.state.seq > before.seq &&
+              m.state.queue.some((q) => q.id === draft),
           );
-          const child = h.agent['child'];
-          if (!child?.pid || child.exitCode !== null) throw new Error('missing live ACP child');
-          child.stdout.push(null);
-        }
-        const reattached = await c.waitFor(
-          (m) =>
-            m.type === 'session.snapshot' &&
-            m.state.sessionId === sid &&
-            m.state.seq > before.seq &&
-            m.state.queue.some((q) => q.id === draft),
-        );
-        if (reattached.type !== 'session.snapshot') throw new Error('missing reattach snapshot');
-        expect(transcript(reattached.state)).toEqual(transcript(before));
-        expect(reattached.state.queue).toEqual([
-          { id: draft, blocks: [{ type: 'text', text: 'KEEP_QUEUED' }] },
-        ]);
-        expect(reattached.state.turn).toBe('idle');
-        expect(statuses).toEqual(['restarting', 'ready']);
-        const stderr = readFileSync(h.stderrFile, 'utf8');
-        const pid = Number(stderr.match(/closing channel pid=(\d+)/)?.[1]);
-        expect(pid).toBeGreaterThan(0);
-        expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
-        expect(stderr.match(/fake-agent: listening/g)).toHaveLength(2);
-        expect(stderr.match(/fake-agent: prompt [^\n]+/g)).toEqual([
-          'fake-agent: prompt #1: CLOSE_CHANNEL',
-        ]);
-        expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(1);
-        c.ws.close();
-      });
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
+          if (reattached.type !== 'session.snapshot') throw new Error('missing reattach snapshot');
+          expect(transcript(reattached.state).slice(0, before.items.length)).toEqual(
+            transcript(before),
+          );
+          expect(reattached.state.items).toHaveLength(
+            before.items.length + Number(advertisesResume),
+          );
+          if (advertisesResume) {
+            expect(reattached.state.items.at(-1)).toMatchObject({ title: 'Filler call 1' });
+          }
+          expect(resume).not.toHaveBeenCalled();
+          expect(reattached.state.queue).toEqual([
+            { id: draft, blocks: [{ type: 'text', text: 'KEEP_QUEUED' }] },
+          ]);
+          expect(reattached.state.turn).toBe('idle');
+          expect(statuses).toEqual(['restarting', 'ready']);
+          const stderr = readFileSync(h.stderrFile, 'utf8');
+          const pid = Number(stderr.match(/closing channel pid=(\d+)/)?.[1]);
+          expect(pid).toBeGreaterThan(0);
+          expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+          expect(stderr.match(/fake-agent: listening/g)).toHaveLength(2);
+          expect(stderr.match(/fake-agent: prompt [^\n]+/g)).toEqual([
+            'fake-agent: prompt #1: CLOSE_CHANNEL',
+          ]);
+          expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(1);
+          c.ws.close();
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it('discards a failed load replay without changing the retained state', async () => {
     try {
@@ -302,6 +317,13 @@ describe('ACP reconnect', () => {
         expect(messages).not.toContainEqual(
           expect.objectContaining({ event: { type: 'loading', loading: true } }),
         );
+        const refreshed = await h.sessions.open(sid, process.cwd());
+        expect(transcript(refreshed)).toEqual(transcript(before));
+        expect(load.mock.calls).toEqual([
+          [sid, process.cwd()],
+          [sid, process.cwd()],
+        ]);
+        expect(resume).toHaveBeenCalledTimes(1);
       });
     } finally {
       vi.unstubAllEnvs();
