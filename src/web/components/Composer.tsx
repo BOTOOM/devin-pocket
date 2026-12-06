@@ -165,7 +165,7 @@ export function Composer({
   };
 
   const submit = useCallback(async () => {
-    if (submitting.current) return;
+    if (submitting.current || readingImages.current) return;
     dictation.cancel();
     const blocks: ContentBlock[] = [];
     const trimmed = text.trim();
@@ -255,6 +255,7 @@ export function Composer({
           reader.onerror = reader.onabort = () => resolve(null);
           reader.readAsDataURL(file);
         });
+        if (draftEpoch.current !== epoch) return;
         if (data === null) {
           toast.warning(t('composer.imageReadError', { name: file.name }));
           continue;
@@ -268,6 +269,12 @@ export function Composer({
       setIsReadingImages(false);
     }
   };
+
+  useEffect(() => {
+    return () => {
+      draftEpoch.current++;
+    };
+  }, []);
 
   // Editing a queued prompt borrows the composer; that text is not the draft.
   useEffect(() => {
@@ -596,6 +603,7 @@ export function Composer({
               disabled={
                 !agentReady ||
                 isSubmitting ||
+                isReadingImages ||
                 (!text.trim() && images.length === 0 && mentions.length === 0)
               }
               aria-busy={isSubmitting}
