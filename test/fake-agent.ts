@@ -18,6 +18,7 @@ import {
 } from '@agentclientprotocol/sdk';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const closeChannel = process.env.FAKE_AGENT_CLOSE_CHANNEL === '1';
 
 let authenticated = process.env.FAKE_AGENT_AUTHED === '1';
 let sessionId = '';
@@ -628,6 +629,7 @@ const agent: Agent = {
         loadSession: true,
         promptCapabilities: { image: true },
         sessionCapabilities: {
+          ...(process.env.FAKE_AGENT_RESUME === '1' ? { resume: {} } : {}),
           list: {},
           delete: {},
           close: { _meta: { 'cognition.ai/force': true } },
@@ -716,6 +718,10 @@ const agent: Agent = {
     sessionId = params.sessionId;
     promptCount = 0;
     process.stderr.write(`fake-agent: load_session ${params.sessionId}\n`);
+    if (process.env.FAKE_AGENT_FAIL_LOAD === '1') {
+      await update({ sessionUpdate: 'agent_message_chunk', content: text('partial replay') });
+      throw new RequestError(-32000, 'fake reattach failure');
+    }
     const replay = async (u: SessionUpdate, ms = stepMs(40)) => {
       await update(u);
       await sleep(ms);
@@ -788,6 +794,24 @@ const agent: Agent = {
     return {
       modes: { currentModeId: 'normal', availableModes: MODES },
       configOptions: buildConfig(),
+    };
+  },
+  async resumeSession(params) {
+    if (process.env.FAKE_AGENT_RESUME !== '1') throw new RequestError(-32601, 'Method not found');
+    if (!authenticated) throw NOT_AUTHENTICATED();
+    sessionId = params.sessionId;
+    process.stderr.write(`fake-agent: resume_session ${params.sessionId}\n`);
+    const childUpdate = process.env.FAKE_AGENT_RESUME_CHILD_UPDATE;
+    if (childUpdate) {
+      await conn.sessionUpdate({
+        sessionId: `${sessionId}-child`,
+        update: { sessionUpdate: 'agent_message_chunk', content: text('Reply during resume') },
+      });
+      if (childUpdate === 'fail') throw new RequestError(-32000, 'fake resume failure');
+    }
+    return {
+      modes: { currentModeId: 'plan', availableModes: MODES },
+      configOptions: buildConfig().slice(0, 1),
     };
   },
   async closeSession(params) {
@@ -935,6 +959,17 @@ const agent: Agent = {
       });
       for (let i = 0; i < 150 && !cancelled; i++) await sleep(FAST ? 40 : 100);
       return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
+    }
+    if (ptext === 'CLOSE_CHANNEL' && closeChannel) {
+      process.stderr.write(`fake-agent: closing channel pid=${process.pid}\n`);
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: text('Closing channel'),
+      });
+      await sleep(500);
+      if (process.platform !== 'win32') process.stdout.end();
+      await sleep(30_000);
+      return { stopReason: 'end_turn' };
     }
     if (ptext === 'THINK_HOLD') {
       await update({

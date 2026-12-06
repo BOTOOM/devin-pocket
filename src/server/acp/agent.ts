@@ -22,6 +22,7 @@ import {
   type PromptResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type ResumeSessionResponse,
   type SessionConfigOption,
   type SessionInfo,
   type SessionNotification,
@@ -208,7 +209,9 @@ export class AgentProcess {
   private restartTimer?: NodeJS.Timeout;
   private spawnedAt = 0;
   private disposed = false;
-  private manualRestart = false;
+  private generation = 0;
+  private stoppingChild?: Promise<void>;
+  private reopenedGeneration?: number;
   private openSessions = new Set<{ sessionId: string; cwd: string }>();
   private prepared = false;
   /** extra argv appended at spawn (`--process-model …`) — set by prepare() */
@@ -243,6 +246,7 @@ export class AgentProcess {
       processModel: this.processModel,
       caps: {
         loadSession: caps?.loadSession === true,
+        resumeSession: caps?.sessionCapabilities?.resume != null,
         listSessions: caps?.sessionCapabilities?.list != null,
         deleteSessions: caps?.sessionCapabilities?.delete != null,
         image: caps?.promptCapabilities?.image === true,
@@ -324,13 +328,16 @@ export class AgentProcess {
   }
 
   spawn(): void {
+    if (this.disposed || this.child || this.stoppingChild) return;
     const [rawBin, ...baseArgs] = splitCommand(this.opts.command);
     if (!rawBin) throw new Error('empty agent command');
     const bin = resolveBin(rawBin);
     const args = [...baseArgs, ...this.spawnArgs];
+    const generation = ++this.generation;
     this.opts.log.info(`spawn: ${bin} ${args.join(' ')} (cwd=${this.opts.cwd})`);
+    let child: ChildProcessWithoutNullStreams;
     try {
-      this.child = spawn(requireNativeExecutable(bin), args, {
+      child = spawn(requireNativeExecutable(bin), args, {
         cwd: this.opts.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: process.env,
@@ -340,39 +347,42 @@ export class AgentProcess {
       this.setStatus({ phase: 'error', message: (e as Error).message, code: 'spawn_failed' });
       return;
     }
+    this.child = child;
     this.spawnedAt = Date.now();
-    this.child.stderr.on('data', (d: Buffer) => this.opts.stderrLog.write(d));
-    this.child.on('error', (err) => {
+    child.stderr.on('data', (d: Buffer) => this.opts.stderrLog.write(d));
+    child.on('error', (err) => {
+      if (generation !== this.generation) return;
       this.opts.log.error(`agent spawn error: ${err.message}`);
+      this.detach();
       this.setStatus({ phase: 'error', message: err.message, code: 'spawn_failed' });
     });
-    this.child.on('exit', (code, signal) => {
-      this.opts.log.info(`agent exited code=${code} signal=${signal}`);
-      if (this.disposed) return;
-      if (this.manualRestart) {
-        this.manualRestart = false;
-        this.spawn();
-        return;
-      }
-      this.scheduleRestart(code, signal);
+    child.on('exit', (code, signal) => {
+      this.connectionLost(generation, `exit code ${code} signal ${signal}`);
     });
     const stream = ndJsonStream(
-      Writable.toWeb(this.child.stdin) as WritableStream<Uint8Array>,
-      Readable.toWeb(this.child.stdout) as ReadableStream<Uint8Array>,
+      Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
     );
-    this.conn = new ClientSideConnection(() => this.clientHandler(), stream);
-    void this.conn.closed.then(() => this.opts.log.info('acp connection closed'));
-    void this.handshake();
+    const conn = new ClientSideConnection(() => this.clientHandler(generation), stream);
+    this.conn = conn;
+    void conn.closed.then(() => this.connectionLost(generation, 'ACP connection closed'));
+    void this.handshake(conn, generation);
   }
 
-  private clientHandler(): Client {
+  private clientHandler(generation: number): Client {
     return {
-      sessionUpdate: (n) => this.ev.onSessionNotification(n),
+      sessionUpdate: (n) => {
+        if (generation === this.generation) this.ev.onSessionNotification(n);
+      },
       requestPermission: (req) =>
-        this.ev.onPermissionRequest(req.sessionId, req) as Promise<RequestPermissionResponse>,
-      createElicitation: (req) => this.ev.onElicitation(req),
+        generation === this.generation
+          ? this.ev.onPermissionRequest(req.sessionId, req)
+          : ({ outcome: { outcome: 'cancelled' } } satisfies RequestPermissionResponse),
+      createElicitation: (req) =>
+        generation === this.generation ? this.ev.onElicitation(req) : { action: 'cancel' },
       completeElicitation: () => Promise.resolve(),
       extNotification: (method, params) => {
+        if (generation !== this.generation) return;
         if (method === '_cognition.ai/turn_stats') {
           const ts = parseTurnStats(params);
           if (ts) this.ev.onTurnStats(ts.sessionId, ts.stat);
@@ -398,9 +408,9 @@ export class AgentProcess {
     };
   }
 
-  private async handshake(): Promise<void> {
+  private async handshake(conn: ClientSideConnection, generation: number): Promise<void> {
     try {
-      this.init = await this.conn?.initialize({
+      const init = await conn.initialize({
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
@@ -419,24 +429,39 @@ export class AgentProcess {
         },
         clientInfo: { name: 'devin-pocket', title: 'Devin Pocket', version: VERSION },
       });
+      if (generation !== this.generation || conn.signal.aborted) return;
+      this.init = init;
       this.restartAttempt = 0;
       const methods = this.authMethods;
-      if (methods.length === 0) {
-        this.setStatus({ phase: 'ready' });
-      } else {
-        // Only `devin auth status` can be probed; other agents → needsAuth until login.
-        const authed = canProbeAuth(this.opts.command) && (await probeAuth(this.opts.command));
-        this.setStatus(authed ? { phase: 'ready' } : { phase: 'needsAuth', methods });
-      }
-      // re-open sessions that survived a restart
-      if (this.openSessions.size > 0) this.ev.onSessionsReopened();
+      const authed =
+        methods.length === 0 ||
+        (canProbeAuth(this.opts.command) && (await probeAuth(this.opts.command)));
+      if (generation !== this.generation || conn.signal.aborted) return;
+      if (authed) this.markReady(generation);
+      else this.setStatus({ phase: 'needsAuth', methods });
     } catch (e) {
+      if (generation !== this.generation || conn.signal.aborted) return;
       this.opts.log.error(`handshake failed: ${(e as Error).message}`);
       this.setStatus({ phase: 'error', message: (e as Error).message, code: 'acp_protocol' });
     }
   }
 
-  private scheduleRestart(code: number | null, signal: string | null): void {
+  private markReady(generation: number): void {
+    this.setStatus({ phase: 'ready' });
+    if (
+      generation === this.generation &&
+      this.openSessions.size &&
+      this.reopenedGeneration !== generation
+    ) {
+      this.reopenedGeneration = generation;
+      this.ev.onSessionsReopened();
+    }
+  }
+
+  private connectionLost(generation: number, reason: string): void {
+    if (generation !== this.generation || this.disposed) return;
+    this.opts.log.info(`agent disconnected: ${reason}`);
+    const restartGeneration = this.detach();
     const uptime = Date.now() - this.spawnedAt;
     if (uptime > 60_000) this.restartAttempt = 0;
     const delay = Math.min(1000 * 2 ** this.restartAttempt, 30_000);
@@ -445,37 +470,45 @@ export class AgentProcess {
       phase: 'restarting',
       attempt: this.restartAttempt,
       inMs: delay,
-      reason: `exit code ${code} signal ${signal}`,
+      reason,
     });
     this.restartTimer = setTimeout(() => {
-      if (!this.disposed) this.spawn();
+      this.restartTimer = undefined;
+      void this.spawnAfterStop(restartGeneration);
     }, delay);
   }
 
   async authenticate(methodId: string): Promise<AuthenticateResponse | undefined> {
-    if (!this.conn) return undefined;
+    const conn = this.conn;
+    if (!conn) return undefined;
+    const generation = this.generation;
     this.setStatus({ phase: 'authenticating', methodId });
     try {
-      const res = await this.c.authenticate({ methodId });
+      const res = await conn.authenticate({ methodId });
       // Trust a successful authenticate for agents we cannot probe externally.
       const authed = canProbeAuth(this.opts.command) ? await probeAuth(this.opts.command) : true;
-      this.setStatus(
-        authed ? { phase: 'ready' } : { phase: 'needsAuth', methods: this.authMethods },
-      );
+      if (generation !== this.generation || conn.signal.aborted) return undefined;
+      if (authed) this.markReady(generation);
+      else this.setStatus({ phase: 'needsAuth', methods: this.authMethods });
       return res;
     } catch (e) {
-      this.setStatus({
-        phase: 'needsAuth',
-        methods: this.authMethods,
-        error: (e as Error).message,
-      });
+      if (generation === this.generation && !conn.signal.aborted) {
+        this.setStatus({
+          phase: 'needsAuth',
+          methods: this.authMethods,
+          error: (e as Error).message,
+        });
+      }
       throw e;
     }
   }
 
   async logout(): Promise<void> {
-    await this.conn?.logout({}).catch(() => {});
-    this.setStatus({ phase: 'needsAuth', methods: this.authMethods });
+    const conn = this.conn;
+    await conn?.logout({}).catch(() => {});
+    if (conn === this.conn && !conn?.signal.aborted) {
+      this.setStatus({ phase: 'needsAuth', methods: this.authMethods });
+    }
   }
 
   markNeedsAuth(message?: string): void {
@@ -495,6 +528,10 @@ export class AgentProcess {
 
   async loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse> {
     return this.c.loadSession({ cwd, mcpServers: [], sessionId });
+  }
+
+  async resumeSession(sessionId: string, cwd: string): Promise<ResumeSessionResponse> {
+    return this.c.resumeSession({ sessionId, cwd, mcpServers: [] });
   }
 
   async listSessions(cwd?: string, content?: string): Promise<SessionInfo[]> {
@@ -554,41 +591,42 @@ export class AgentProcess {
   }
 
   restart(): void {
-    if (this.restartTimer) clearTimeout(this.restartTimer);
     this.disposed = false;
+    const generation = this.detach();
     this.setStatus({ phase: 'starting' });
-    if (this.running) {
-      // the exit handler respawns (manualRestart skips backoff)
-      this.manualRestart = true;
-      try {
-        this.child?.kill('SIGTERM');
-      } catch {
-        this.manualRestart = false;
-        this.spawn();
-      }
-    } else {
-      this.spawn();
-    }
+    void this.spawnAfterStop(generation);
   }
 
   dispose(): void {
     this.disposed = true;
+    this.detach();
+  }
+
+  private async spawnAfterStop(generation: number): Promise<void> {
+    await this.stoppingChild;
+    if (generation !== this.generation || this.disposed) return;
+    this.stoppingChild = undefined;
+    this.spawn();
+  }
+
+  private detach(): number {
+    const generation = ++this.generation;
     if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
     const child = this.child;
     this.child = undefined;
-    if (child && child.exitCode === null && !child.killed) {
-      try {
+    this.conn = undefined;
+    this.init = undefined;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      this.stoppingChild = new Promise<void>((resolve) => {
+        const timeout = setTimeout(() => child.kill('SIGKILL'), 1500).unref();
+        child.once('exit', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
         child.kill('SIGTERM');
-      } catch {
-        // already dead
-      }
-      setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // already dead
-        }
-      }, 1500).unref();
+      });
     }
+    return generation;
   }
 }
