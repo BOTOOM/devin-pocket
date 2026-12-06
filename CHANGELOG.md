@@ -1,3 +1,13 @@
+## [0.13.0](https://github.com/BOTOOM/devin-pocket/compare/v0.12.1...v0.13.0) (2026-12-06)
+
+### Features
+
+* **web:** group agent work into a collapsible Working section ([dd9b5de](https://github.com/BOTOOM/devin-pocket/commit/dd9b5ded9930a3d4ab936af06e6beb4fe14256ea))
+
+### Bug Fixes
+
+* **web:** keep streaming thoughts collapsed when Show thoughts is off ([d404fd3](https://github.com/BOTOOM/devin-pocket/commit/d404fd3fa7d0fe32f95cb6c771a4c1bce62f5aef))
+
 ## [0.12.1](https://github.com/BOTOOM/devin-pocket/compare/v0.12.0...v0.12.1) (2026-11-24)
 
 ### Bug Fixes
