@@ -94,6 +94,7 @@ export class SessionManager {
   private interrupting = new Set<string>();
   private sideActive = new Set<string>();
   private hydrated = new Set<string>();
+  private attached = new Set<string>();
   private loadStats = new Map<
     string,
     { updates: number; events: number; pipelineMs: number; staged?: SessionState }
@@ -120,6 +121,7 @@ export class SessionManager {
         }
       } else if (s.phase === 'restarting' || s.phase === 'error' || s.phase === 'starting') {
         // the ACP connection is gone — pending permission RPCs would hang forever
+        this.attached.clear();
         this.cancelAllPermissions();
         this.cancelAllElicitations();
       }
@@ -345,6 +347,7 @@ export class SessionManager {
     const res = await this.agent.newSession(cwd);
     const _s = this.ensure(res.sessionId, cwd);
     this.hydrated.add(res.sessionId);
+    this.attached.add(res.sessionId);
     this.agent.trackOpen(res.sessionId, cwd);
     if (res.modes) {
       this.emitEvent(res.sessionId, {
@@ -435,6 +438,7 @@ export class SessionManager {
       this.sessions.set(sessionId, attached);
       this.agent.trackOpen(sessionId, cwd);
       this.hydrated.add(sessionId);
+      this.attached.add(sessionId);
       if (stat.staged && attached.title) this.syncTitle(sessionId, attached.title);
     } finally {
       this.loadStats.delete(sessionId);
@@ -471,6 +475,7 @@ export class SessionManager {
     }
     this.sessions.delete(sessionId);
     this.hydrated.delete(sessionId);
+    this.attached.delete(sessionId);
     this.echoExpect.delete(sessionId);
     this.sideActive.delete(sessionId);
     this.agent.untrack(sessionId);
@@ -535,7 +540,7 @@ export class SessionManager {
     }
     if (!q || q.length > 4000) throw new Error('invalid question');
     if (this.sideActive.has(sessionId)) throw new Error('side question already running');
-    if (this.agent.status.phase !== 'ready') throw new Error('agent is not ready');
+    if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     this.sideActive.add(sessionId);
     this.emitEvent(sessionId, { type: 'asideStarted', question: q });
     void this.agent
@@ -585,12 +590,10 @@ export class SessionManager {
     const s = this.sessions.get(sessionId);
     const item = s?.queue.find((p) => p.id === id);
     if (!s || !item) throw new Error('queued message not found');
-    if (this.opening.has(sessionId)) throw new Error('session is attaching');
+    if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     // Steering (CLI ≥3000.11.92): a mid-turn prompt joins the running turn —
     // no cancel, no lost progress. Fall back to cancel+resend on old agents.
     if (this.active.has(sessionId) && this.agent.agentInfo?.caps.midTurnPrompts) {
-      if (s.loading) throw new Error('session is not open');
-      if (this.agent.status.phase !== 'ready') throw new Error('agent is not ready');
       this.emitEvent(sessionId, {
         type: 'queueChanged',
         queue: s.queue.filter((p) => p.id !== id),
@@ -631,15 +634,21 @@ export class SessionManager {
     } else this.startNext(sessionId);
   }
 
+  private canDispatch(sessionId: string): boolean {
+    return (
+      this.agent.status.phase === 'ready' &&
+      this.attached.has(sessionId) &&
+      !this.opening.has(sessionId)
+    );
+  }
+
   private startNext(sessionId: string): void {
     const s = this.sessions.get(sessionId);
     if (
       !s ||
-      s.loading ||
-      this.opening.has(sessionId) ||
+      !this.canDispatch(sessionId) ||
       this.active.has(sessionId) ||
-      this.interrupting.has(sessionId) ||
-      this.agent.status.phase !== 'ready'
+      this.interrupting.has(sessionId)
     )
       return;
     const [next, ...rest] = s.queue;
@@ -672,6 +681,7 @@ export class SessionManager {
   async prompt(sessionId: string, blocks: CB[]): Promise<{ stopReason: string }> {
     if (!this.sessions.has(sessionId) || this.active.has(sessionId))
       throw new Error('session is not open or already working');
+    if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     this.active.add(sessionId);
     this.emitEvent(sessionId, { type: 'turnStarted' });
     // local echo; agent's user_message_chunk echo is suppressed in handleNotification

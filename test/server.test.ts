@@ -231,7 +231,8 @@ describe('ACP reconnect', () => {
         const reopen = vi.spyOn(h.sessions, 'reopenAll');
         vi.stubEnv('FAKE_AGENT_FAIL_LOAD', '1');
         h.agent.restart();
-        h.sessions.enqueue(sid, [{ type: 'text', text: 'KEEP_QUEUED' }]);
+        const blocks = [{ type: 'text', text: 'KEEP_QUEUED' }] as const;
+        const draft = h.sessions.enqueue(sid, [...blocks]);
         await poll(() => reopen.mock.calls.length > 0);
         const retained = h.sessions.openStates().find((s) => s.sessionId === sid);
         await reopen.mock.results[0]?.value;
@@ -239,6 +240,17 @@ describe('ACP reconnect', () => {
         expect(retained?.queue).toHaveLength(1);
         expect(retained?.items.length).toBeGreaterThan(0);
         expect(h.sessions.openStates().find((s) => s.sessionId === sid)).toEqual(retained);
+        const prompt = vi.spyOn(h.agent, 'prompt');
+        await expect(h.sessions.sendNow(sid, draft)).rejects.toThrow('not attached');
+        await expect(h.sessions.prompt(sid, [...blocks])).rejects.toThrow('not attached');
+        const second = h.sessions.enqueue(sid, [{ type: 'text', text: 'ALSO_KEEP_QUEUED' }]);
+        expect(prompt).not.toHaveBeenCalled();
+        expect(
+          h.sessions
+            .openStates()
+            .find((s) => s.sessionId === sid)
+            ?.queue.map((q) => q.id),
+        ).toEqual([draft, second]);
       });
     } finally {
       vi.unstubAllEnvs();
