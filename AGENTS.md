@@ -200,6 +200,9 @@ devin-pocket devices [revoke <id|all>]
 
 ## ACP facts we rely on
 
+Consult and update the [ACP and Devin CLI integration changelog](docs/acp-changelog.md)
+when reviewing upstream releases or verifying new ACP capabilities.
+
 Client→agent methods (via `@agentclientprotocol/sdk` `ClientSideConnection`):
 `initialize`, `authenticate({methodId})`, `newSession({cwd, mcpServers:[]})`,
 `loadSession`, `listSessions({cwd?})` — cwd may be omitted for a global list,
