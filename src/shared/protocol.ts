@@ -129,6 +129,7 @@ export interface AgentInfo {
     midTurnPrompts: boolean;
     /** side-chain support for /btw (client must declare it too) */
     chains: boolean;
+    stepPicker: boolean;
     /** session/list accepts `_meta["cognition.ai/content"]` search */
     contentSearch: boolean;
     /** session/list accepts `_meta["cognition.ai/sortDirection"]` */
@@ -506,6 +507,23 @@ export type ServerMessage =
   | { type: 'ack'; id: string; ok: true; result?: unknown }
   | { type: 'ack'; id: string; ok: false; error: string; code?: ErrorCode };
 
+export type StepAction = 'fork' | 'revert';
+
+export interface ConversationStep {
+  id: string;
+  stepNumber: number;
+  summary: string;
+  fork: boolean;
+  revert: boolean;
+}
+
+export interface RevertPreview {
+  previewId: string;
+  fileActions: { path: string; type: 'restore' | 'delete' | 'recreate' }[];
+  warnings: string[];
+  conflicts: string[];
+}
+
 export type ClientCommand =
   | { type: 'auth.login'; methodId: string }
   | { type: 'auth.logout' }
@@ -517,6 +535,10 @@ export type ClientCommand =
   | { type: 'session.forceClose'; sessionId: string }
   | { type: 'session.delete'; sessionId: string; cwd: string }
   | { type: 'session.rename'; sessionId: string; title: string }
+  | { type: 'steps.list'; sessionId: string }
+  | { type: 'steps.fork'; sessionId: string; stepId: string }
+  | { type: 'steps.preview'; sessionId: string; stepId: string }
+  | { type: 'steps.revert'; sessionId: string; previewId: string }
   | { type: 'prompt'; sessionId: string; blocks: ContentBlock[] }
   | { type: 'prompt.enqueue'; sessionId: string; blocks: ContentBlock[] }
   | { type: 'prompt.update'; sessionId: string; id: string; blocks: ContentBlock[] }

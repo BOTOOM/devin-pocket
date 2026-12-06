@@ -1,4 +1,4 @@
-import type { Command } from '@shared/protocol';
+import type { Command, StepAction } from '@shared/protocol';
 import {
   Command as Cmd,
   CommandEmpty,
@@ -23,15 +23,18 @@ export function CommandPalette({
   onOpenChange,
   commands,
   onPick,
+  onStepAction,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   commands: Command[];
   onPick: (name: string) => void;
+  onStepAction?: (action: StepAction) => void;
 }) {
   const t = useT();
   const groups = new Map<string, Command[]>();
   for (const c of commands) {
+    if (c.name === 'fork' || c.name === 'revert') continue;
     const k = c.category ?? 'other';
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)?.push(c);
@@ -87,6 +90,22 @@ export function CommandPalette({
               </CommandGroup>
             ))}
             <CommandGroup heading={t('cmd.local')}>
+              {onStepAction &&
+                (['fork', 'revert'] as const).map((action) => (
+                  <CommandItem
+                    key={action}
+                    value={`/${action} ${t(`steps.${action}`)}`}
+                    onSelect={() => {
+                      onOpenChange(false);
+                      onStepAction(action);
+                    }}
+                  >
+                    <span className="font-medium">/{action}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {t(`steps.${action}`)}
+                    </span>
+                  </CommandItem>
+                ))}
               {local.map((a) => (
                 <CommandItem
                   key={a.name}

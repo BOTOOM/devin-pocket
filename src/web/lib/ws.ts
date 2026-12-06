@@ -98,6 +98,8 @@ const CMD_TIMEOUTS: Partial<Record<ClientCommand['type'], number>> = {
   'session.open': 120_000,
   'sessions.refresh': 120_000,
   'session.rename': 120_000,
+  'steps.fork': 120_000,
+  'steps.revert': 120_000,
   'catalog.refresh': 60_000,
 };
 

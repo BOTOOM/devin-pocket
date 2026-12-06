@@ -551,6 +551,8 @@ async function runSlowTurn(): Promise<'end_turn' | 'cancelled'> {
 
 // sessions created via session/new are remembered so listSessions can return them
 const created: { sessionId: string; cwd: string; title: string | null; updatedAt: string }[] = [];
+const stepHistory = new Map<string, { stepId: string; summary: string }[]>();
+let stepPicker = false;
 
 const FAKE_SESSIONS = () => [
   ...created,
@@ -593,7 +595,10 @@ const NOT_AUTHENTICATED = () =>
   );
 
 const agent: Agent = {
-  async initialize() {
+  async initialize(params) {
+    stepPicker =
+      params.clientCapabilities?._meta?.['cognition.ai/revert'] === true &&
+      process.env.FAKE_AGENT_NO_STEP_PICKER !== '1';
     // pushes account quota like the real agent's billingInformation notification
     setTimeout(
       () =>
@@ -634,6 +639,7 @@ const agent: Agent = {
           'cognition.ai/sessionListSortDirection': true,
           'cognition.ai/midTurnPrompts': true,
           'cognition.ai/chains': true,
+          ...(stepPicker ? { 'cognition.ai/revert': true } : {}),
           'cognition.ai/sessionListContentSearch': true,
           'cognition.ai/sessionRename': true,
           'cognition.ai/editableCommands': true,
@@ -711,6 +717,24 @@ const agent: Agent = {
     sessionId = params.sessionId;
     promptCount = 0;
     process.stderr.write(`fake-agent: load_session ${params.sessionId}\n`);
+    const history = stepHistory.get(sessionId);
+    if (history) {
+      for (const step of history) {
+        await update({ sessionUpdate: 'user_message_chunk', content: text(step.summary) });
+        await update({
+          sessionUpdate: 'agent_message_chunk',
+          content: text(`Done: ${step.summary}`),
+        });
+      }
+      await update({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: AVAILABLE_COMMANDS,
+      });
+      return {
+        modes: { currentModeId: 'normal', availableModes: MODES },
+        configOptions: buildConfig(),
+      };
+    }
     const replay = async (u: SessionUpdate, ms = stepMs(40)) => {
       await update(u);
       await sleep(ms);
@@ -795,7 +819,61 @@ const agent: Agent = {
     process.stderr.write(`fake-agent: delete_session ${params.sessionId}\n`);
     const i = created.findIndex((s) => s.sessionId === params.sessionId);
     if (i >= 0) created.splice(i, 1);
+    stepHistory.delete(params.sessionId);
     return {};
+  },
+  async extMethod(method, params) {
+    if (!stepPicker || !method.startsWith('_cognition.ai/revert/')) {
+      throw RequestError.methodNotFound(method);
+    }
+    const id = String(params.sessionId);
+    const history = stepHistory.get(id) ?? [];
+    if (method === '_cognition.ai/revert/listSteps') {
+      return {
+        steps: history.map((step, i) => ({
+          ...step,
+          stepNumber: i + 1,
+          kind: 'prompt',
+          futureField: true,
+        })),
+      };
+    }
+    const index = history.findIndex((step) => step.stepId === params.stepId);
+    if (index < 0)
+      throw RequestError.invalidParams('Target step is no longer on the current chain');
+    switch (method) {
+      case '_cognition.ai/revert/forkFromStep': {
+        const forkedSessionId = `fork-${crypto.randomUUID()}`;
+        stepHistory.set(forkedSessionId, history.slice(0, index + 1));
+        created.push({
+          sessionId: forkedSessionId,
+          cwd: created.find((s) => s.sessionId === id)?.cwd ?? AGENT_CWD,
+          title: 'Forked conversation',
+          updatedAt: new Date().toISOString(),
+        });
+        return { forkedSessionId };
+      }
+      case '_cognition.ai/revert/preview':
+        return {
+          fileActions: [
+            { path: 'src/index.ts', kind: { type: 'restore', originalContent: 'old' } },
+          ],
+          irreversibleWarnings: [
+            { toolName: 'tool', description: 'External action cannot be undone' },
+          ],
+          conflicts: history[index]?.summary.includes('conflict')
+            ? [{ description: 'File changed after the step' }]
+            : [],
+        };
+      case '_cognition.ai/revert/execute':
+        stepHistory.set(id, history.slice(0, index));
+        return {
+          forkedSessionId: 'backup-of-original',
+          outcomes: [{ path: 'src/index.ts', status: 'success' }],
+        };
+      default:
+        throw RequestError.methodNotFound(method);
+    }
   },
   async setSessionMode(params) {
     currentMode = params.modeId;
@@ -825,6 +903,14 @@ const agent: Agent = {
   async prompt(params) {
     if (!authenticated) throw NOT_AUTHENTICATED();
     const ptext = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    if (ptext.startsWith('STEP_FIXTURE ')) {
+      const summary = ptext.slice('STEP_FIXTURE '.length);
+      const history = stepHistory.get(params.sessionId) ?? [];
+      history.push({ stepId: crypto.randomUUID(), summary });
+      stepHistory.set(params.sessionId, history);
+      await update({ sessionUpdate: 'agent_message_chunk', content: text(`Done: ${summary}`) });
+      return { stopReason: 'end_turn' };
+    }
     if (ptext.startsWith('/btw ')) {
       // real agent: /btw only works on a declared side chain; without the
       // `cognition.ai/chain` prompt meta it answers with a refusal.

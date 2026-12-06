@@ -1,4 +1,4 @@
-import type { ContentBlock, FsEntry, SessionState } from '@shared/protocol';
+import type { ContentBlock, FsEntry, SessionState, StepAction } from '@shared/protocol';
 import { pickModelOptions } from '@shared/reducer';
 import {
   AtSign,
@@ -35,10 +35,12 @@ export function Composer({
   sessionId,
   state,
   agentReady,
+  onStepAction,
 }: {
   sessionId: string;
   state?: SessionState;
   agentReady: boolean;
+  onStepAction?: (action: StepAction) => void;
 }) {
   const t = useT();
   const enterToSend = useStore((s) => s.prefs.enterToSend);
@@ -124,6 +126,19 @@ export function Composer({
   );
 
   const onTextChange = (v: string) => {
+    const cmd = v.trim();
+    if (
+      onStepAction &&
+      !editingId &&
+      !images.length &&
+      !mentions.length &&
+      /\s$/.test(v) &&
+      (cmd === '/fork' || cmd === '/revert')
+    ) {
+      setText('');
+      onStepAction(cmd === '/fork' ? 'fork' : 'revert');
+      return;
+    }
     setText(v);
     const caret = taRef.current?.selectionStart ?? v.length;
     const m = v.slice(0, caret).match(/@([\p{L}\p{N}_\-./]*)$/u);
@@ -162,6 +177,17 @@ export function Composer({
     dictation.cancel();
     const blocks: ContentBlock[] = [];
     const trimmed = text.trim();
+    if (
+      onStepAction &&
+      !editingId &&
+      !images.length &&
+      !mentions.length &&
+      (trimmed === '/fork' || trimmed === '/revert')
+    ) {
+      setText('');
+      onStepAction(trimmed === '/fork' ? 'fork' : 'revert');
+      return;
+    }
     const isAside = trimmed.startsWith('/btw ') && btwOk && !images.length && !mentions.length;
     if (trimmed) blocks.push({ type: 'text', text: trimmed });
     for (const m of mentions) blocks.push({ type: 'resource_link', uri: m.uri, name: m.name });
@@ -200,7 +226,7 @@ export function Composer({
       submitting.current = false;
       setIsSubmitting(false);
     }
-  }, [text, mentions, images, sessionId, btwOk, editingId, t, dictation.cancel]);
+  }, [text, mentions, images, sessionId, btwOk, editingId, t, dictation.cancel, onStepAction]);
 
   const cancelEdit = () => {
     dictation.cancel();
@@ -569,6 +595,7 @@ export function Composer({
         open={cmdOpen}
         onOpenChange={setCmdOpen}
         commands={state?.commands ?? []}
+        onStepAction={onStepAction}
         onPick={(name) => {
           setText(`/${name} `);
           taRef.current?.focus();

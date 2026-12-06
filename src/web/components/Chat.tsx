@@ -1,3 +1,4 @@
+import type { StepAction } from '@shared/protocol';
 import {
   Loader2,
   Lock,
@@ -15,6 +16,7 @@ import { PermissionSheet } from '@/components/PermissionSheet';
 import { PlanPanel } from '@/components/PlanPanel';
 import { RenameDialog } from '@/components/RenameDialog';
 import { StatusStrip } from '@/components/StatusStrip';
+import { StepPickerSheet } from '@/components/StepPickerSheet';
 import { Transcript } from '@/components/Transcript';
 import { Button } from '@/components/ui/button';
 import {
@@ -58,6 +60,9 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
   const [delOpen, setDelOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState(false);
   const [asideQuestion, setAsideQuestion] = useState('');
+  const [stepAction, setStepAction] = useState<StepAction | null>(null);
+  const stepPicker =
+    agent.phase === 'ready' && agentInfo?.caps.stepPicker && state && !state.loading;
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -295,11 +300,23 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
           {t('chat.locked')}
         </div>
       ) : (
-        <Composer sessionId={sessionId} state={state} agentReady={agent.phase === 'ready'} />
+        <Composer
+          sessionId={sessionId}
+          state={state}
+          agentReady={agent.phase === 'ready'}
+          onStepAction={stepPicker ? setStepAction : undefined}
+        />
       )}
 
       {state?.permission && <PermissionSheet request={state.permission} sessionId={sessionId} />}
       {state?.elicitation && <ElicitationSheet request={state.elicitation} sessionId={sessionId} />}
+      {stepAction && (
+        <StepPickerSheet
+          sessionId={sessionId}
+          action={stepAction}
+          onClose={() => setStepAction(null)}
+        />
+      )}
 
       {!desktop && (
         <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
