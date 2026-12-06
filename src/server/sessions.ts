@@ -432,6 +432,7 @@ export class SessionManager {
         ...initialSessionState(sessionId, cwd),
         title: state.title,
         queue: state.queue,
+        aside: state.aside,
         seq: state.seq,
       });
     }

@@ -546,6 +546,15 @@ describe('devin-pocket server', () => {
           sessionId,
           blocks: [{ type: 'text', text: `STEP_FIXTURE ${summary}` }],
         });
+        if (summary === 'prepare') {
+          await ok({ type: 'aside.ask', sessionId, question: 'What did we prepare?' });
+          await c.waitFor(
+            (m) =>
+              m.type === 'session.event' &&
+              m.sessionId === sessionId &&
+              m.event.type === 'asideEnded',
+          );
+        }
       }
       const [prepare, edit, conflict] = await list();
       if (!prepare || !edit || !conflict) throw new Error('expected three steps');
@@ -587,11 +596,17 @@ describe('devin-pocket server', () => {
       expect(await list()).toEqual([prepare, edit, conflict]);
       const before = h.sessions.openStates().find((s) => s.sessionId === sessionId);
       if (!before) throw new Error('session missing before revert');
+      expect(before.aside).toMatchObject({
+        question: 'What did we prepare?',
+        answer: 'Side answer: What did we prepare?',
+        status: 'done',
+      });
       expect(await ok({ type: 'steps.revert', sessionId, previewId: pending.previewId })).toEqual({
         issues: [],
       });
       const after = h.sessions.openStates().find((s) => s.sessionId === sessionId);
       if (!after) throw new Error('session missing after revert');
+      expect(after.aside).toEqual(before.aside);
       expect(after.seq).toBeGreaterThan(before.seq);
       expect(after.items.filter((i) => i.kind === 'agent')).toMatchObject([
         { text: 'Done: prepare' },
