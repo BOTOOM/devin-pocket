@@ -409,8 +409,10 @@ del CLI. Revisa información sensible antes de adjuntar reportes a issues.
 - **¿Faltan precios?** Revisa login y `models`; algunos modelos no tienen precios
   y la caché puede estar desactualizada.
 - **¿Faltan sesiones?** Dependen de ACP/workspace, no de una base de datos local.
-- **¿Fast/razonamiento/imágenes?** Dependen del agente/modelo. Cada imagen tiene
-  límite de 1.5 MB; los mensajes codificados también tienen límite WebSocket de 2 MiB.
+- **¿Fast/razonamiento/imágenes?** Dependen del agente/modelo. Puedes adjuntar
+  hasta 8 imágenes por mensaje, con un límite de 10 MiB por imagen y 20 MiB en
+  total antes de codificarlas. El límite del servidor WebSocket es de unos
+  29 MiB por mensaje codificado.
 - **¿Sin versión npm con siete días?** Elige `--source main` o
   `--package devin-pocket@VERSION`; npm/npx directos no aplican ese filtro.
 - **¿Sin conexión o reemplaza Devin?** No: Pocket es un cliente para Devin CLI.
