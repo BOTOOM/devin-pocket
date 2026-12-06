@@ -5,9 +5,27 @@ import type {
   StepAction,
   TranscriptItem,
 } from '@shared/protocol';
-import { ArrowDown, ChevronRight, Copy, GitFork, Loader2, RotateCcw, Wrench } from 'lucide-react';
-import { memo, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  Bot,
+  ChevronRight,
+  Copy,
+  GitFork,
+  Loader2,
+  RotateCcw,
+  Wrench,
+} from 'lucide-react';
+import {
+  Fragment,
+  memo,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
+import { PlanPanel } from '@/components/PlanPanel';
 import { ToolCard } from '@/components/ToolCard';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -134,6 +152,7 @@ export function Transcript({
             <Item
               key={segment.item.id}
               item={segment.item}
+              sessionId={sessionId}
               step={
                 segment.item.kind === 'user' && segment.item.userMessageId
                   ? messageSteps?.get(segment.item.userMessageId)
@@ -250,14 +269,16 @@ function ThoughtItem({
 
 const Item = memo(function Item({
   item,
+  sessionId,
   step,
-  stepBusy,
+  stepBusy = false,
   onStepAction,
 }: {
   item: Exclude<TranscriptItem, WorkItem>;
+  sessionId: string;
   step?: ConversationStep;
-  stepBusy: boolean;
-  onStepAction: (action: StepAction, step: ConversationStep) => void;
+  stepBusy?: boolean;
+  onStepAction?: (action: StepAction, step: ConversationStep) => void;
 }) {
   switch (item.kind) {
     case 'user':
@@ -286,6 +307,10 @@ const Item = memo(function Item({
           <Markdown text={item.text} />
         </div>
       );
+    case 'subagent':
+      return <SubagentCard item={item} />;
+    case 'sessionMessage':
+      return <SessionMessageItem item={item} sessionId={sessionId} />;
     case 'system':
       return (
         <div
@@ -312,7 +337,7 @@ function MessageActions({
   blocks: ContentBlock[];
   step?: ConversationStep;
   stepBusy: boolean;
-  onStepAction: (action: StepAction, step: ConversationStep) => void;
+  onStepAction?: (action: StepAction, step: ConversationStep) => void;
 }) {
   const t = useT();
   const copy = async () => {
@@ -367,6 +392,7 @@ function MessageActions({
         <Copy className="size-3.5" aria-hidden="true" />
       </Button>
       {step &&
+        onStepAction &&
         (['fork', 'revert'] as const)
           .filter((action) => step[action])
           .map((action) => {
@@ -387,6 +413,90 @@ function MessageActions({
               </Button>
             );
           })}
+    </div>
+  );
+}
+
+function SubagentCard({ item }: { item: Extract<TranscriptItem, { kind: 'subagent' }> }) {
+  const t = useT();
+  const showThoughts = useStore((s) => s.prefs.showThoughts);
+  const { child, activity } = item;
+  const status =
+    activity?.state === 'running'
+      ? t('subagent.running')
+      : activity?.state === 'requires_action'
+        ? t('subagent.requiresAction')
+        : activity?.state === 'idle'
+          ? activity.stopReason === 'end_turn'
+            ? t('subagent.completed')
+            : activity.stopReason === 'error'
+              ? t('subagent.failed')
+              : activity.stopReason === 'cancelled'
+                ? t('subagent.cancelled')
+                : t('subagent.idle')
+          : t('subagent.unknown');
+  return (
+    <Collapsible className="min-w-0 rounded-xl border bg-card">
+      <CollapsibleTrigger className="flex min-h-11 w-full items-start gap-2 px-3 py-2 text-left text-sm">
+        {activity?.state === 'running' ? (
+          <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-info" />
+        ) : (
+          <Bot className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block break-words font-medium">
+            {item.title || child.title || t('subagent.title')}
+          </span>
+          <span className="block text-xs text-muted-foreground">{status}</span>
+        </span>
+        <ChevronRight className="mt-0.5 size-4 shrink-0 transition-transform [[data-state=open]>&]:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2 border-t p-3 text-sm">
+        {item.description && (
+          <p className="break-words text-muted-foreground">{item.description}</p>
+        )}
+        {child.plans.length > 0 && <PlanPanel plans={child.plans} />}
+        {child.items.map((entry) =>
+          entry.kind === 'tool' ? (
+            <ToolCard key={entry.id} item={entry} cwd={child.cwd} />
+          ) : entry.kind === 'thought' ? (
+            <ThoughtItem key={entry.id} item={entry} showThoughts={showThoughts} />
+          ) : (
+            <Item key={entry.id} item={entry} sessionId={child.sessionId} />
+          ),
+        )}
+        {!child.items.length && !child.plans.length && !item.description && (
+          <p className="text-muted-foreground">{t('subagent.noUpdates')}</p>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function SessionMessageItem({
+  item,
+  sessionId,
+}: {
+  item: Extract<TranscriptItem, { kind: 'sessionMessage' }>;
+  sessionId: string;
+}) {
+  const t = useT();
+  if (!item.blocks.length) return null;
+  return (
+    <div className="min-w-0 break-words rounded-lg bg-muted/60 px-3 py-2">
+      <p className="mb-1 text-xs font-medium text-muted-foreground">
+        {item.senderSessionId === sessionId
+          ? t('subagent.sent')
+          : item.recipientSessionId === sessionId
+            ? t('subagent.received')
+            : t('subagent.message')}
+      </p>
+      {item.blocks.map((block, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: content blocks are ordered and have no ID
+        <Fragment key={i}>
+          {block.type === 'text' ? <Markdown text={block.text} /> : <UserBlock block={block} />}
+        </Fragment>
+      ))}
     </div>
   );
 }

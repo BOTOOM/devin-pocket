@@ -67,9 +67,11 @@ function defaultFor(p: Prop): ElicitationContentValue | undefined {
 export function ElicitationSheet({
   request,
   sessionId,
+  subagent,
 }: {
   request: ElicitationRequest;
   sessionId: string;
+  subagent?: string;
 }) {
   const t = useT();
   const schema = request.schema;
@@ -150,6 +152,9 @@ export function ElicitationSheet({
             {schema.title || t('elic.title')}
           </SheetTitle>
           <SheetDescription className="text-left">
+            {subagent !== undefined && (
+              <span className="block">{subagent || t('subagent.title')}</span>
+            )}
             {request.message || schema.description || ''}
           </SheetDescription>
         </SheetHeader>

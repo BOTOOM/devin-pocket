@@ -420,8 +420,9 @@ reports for sensitive information before attaching them to issues.
 - **Missing prices?** Check authentication and `models`; some models lack prices
   and cached prices can be stale.
 - **Missing sessions?** Listings depend on ACP/workspace scope, not a local database.
-- **Fast/reasoning/images?** Depend on agent/model capabilities. Images are limited
-  to 1.5 MB each; encoded messages also face the server's 2 MiB WebSocket limit.
+- **Fast/reasoning/images?** Depend on agent/model capabilities. You can attach up
+  to 8 images per message, with a limit of 10 MiB each and 20 MiB combined before
+  encoding. The server's WebSocket limit is about 29 MiB per encoded message.
 - **No seven-day-old npm release?** Choose `--source main` or explicit
   `--package devin-pocket@VERSION`; npm/npx direct installs do not apply that filter.
 - **Offline or a Devin replacement?** No: Pocket is a Devin CLI client.

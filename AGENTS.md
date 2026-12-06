@@ -60,7 +60,8 @@ devin acp child (stdio JSON-RPC)
 - `bin/devin-pocket.mjs` — CLI entry (runs `dist/server.mjs`; **rebuild after edits**).
 - `src/server/cli.ts` — arg dispatch, supervisor, daemonize, runServer, help, `models`.
 - `src/server/args.ts` — `parseArgs`/`serializeArgs` (roundtrip-tested).
-- `src/server/http.ts` — WS envelope (zod-validated), origin check, `maxPayload` 2MB,
+- `src/server/http.ts` — WS envelope (zod-validated), origin check, `maxPayload` ~29 MiB
+  (8 images per prompt, up to 10 MiB each and 20 MiB raw total; see `src/shared/attachments.ts`),
   `/api/health` `/api/doctor` `/api/fs`, static file guard.
 - `src/server/acp/agent.ts` — AgentProcess (see ACP facts below).
 - `src/server/acp/normalize.ts` — ACP updates → `SessionEvent`s (tool calls, plan,
@@ -210,6 +211,13 @@ Agent→client: `session/update` notifications, `session/request_permission`,
 are auto-cancelled so the agent falls back), `fs/read_text_file`,
 `fs/write_text_file`, `terminal/*`, plus Cognition extension
 notifications `_cognition.ai/turn_stats` and `_cognition.ai/output`.
+
+Pocket advertises the ACP v1 `subagents` and `plan` client capabilities.
+`subagent_update` announces or patches a child; child traffic stays in its
+read-only transcript card. `session_message` and `session_message_chunk` render
+separately from user/assistant messages. `plan_update` replaces an item or
+Markdown plan by ID, and `plan_removed` clears only that ID. Older agents can
+still send the legacy `plan` checklist.
 
 **Process model (CLI ≥3000.13.4)**: `devin acp` accepts `--process-model
 daemon|in-process`. Under `daemon` sessions live in the shared `devin daemon`

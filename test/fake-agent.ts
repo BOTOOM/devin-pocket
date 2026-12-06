@@ -6,6 +6,7 @@
  * Otherwise: session/new|list|load reject with "not authenticated" until
  * authenticate() is called.
  */
+import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import {
   type Agent,
@@ -23,6 +24,8 @@ let sessionId = '';
 let cancelled = false;
 let promptCount = 0;
 let conn: AgentSideConnection;
+let supportsPlans = false;
+let supportsSubagents = false;
 
 function update(u: SessionUpdate): Promise<void> {
   if (!sessionId) return Promise.resolve();
@@ -595,10 +598,12 @@ const NOT_AUTHENTICATED = () =>
   );
 
 const agent: Agent = {
-  async initialize(params) {
+  async initialize({ clientCapabilities }) {
     stepPicker =
-      params.clientCapabilities?._meta?.['cognition.ai/revert'] === true &&
+      clientCapabilities?._meta?.['cognition.ai/revert'] === true &&
       process.env.FAKE_AGENT_NO_STEP_PICKER !== '1';
+    supportsPlans = clientCapabilities?.plan != null;
+    supportsSubagents = clientCapabilities?.subagents != null;
     // pushes account quota like the real agent's billingInformation notification
     setTimeout(
       () =>
@@ -931,6 +936,19 @@ const agent: Agent = {
         ...(history.length % 2 ? { _meta: { 'cognition.ai/userMessageId': userMessageId } } : {}),
       };
     }
+    if (ptext === 'REPORT_IMAGE') {
+      const images = params.prompt.filter((block) => block.type === 'image');
+      if (!images.length) throw new Error('Missing image block');
+      const received = images.map(({ data, mimeType }) => {
+        const digest = createHash('sha256').update(data, 'base64').digest('hex');
+        return `Received ${mimeType} ${digest}`;
+      });
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: text(received.join('\n')),
+      });
+      return { stopReason: 'end_turn' };
+    }
     if (ptext.startsWith('/btw ')) {
       // real agent: /btw only works on a declared side chain; without the
       // `cognition.ai/chain` prompt meta it answers with a refusal.
@@ -958,6 +976,60 @@ const agent: Agent = {
     process.stderr.write(`fake-agent: prompt #${promptCount}: ${ptext.slice(0, 80)}\n`);
     void update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: ptext } });
     cancelled = false;
+    if (ptext === 'ACP_DELEGATE') {
+      const child = `${sessionId}-review`;
+      if (supportsPlans) {
+        await update({
+          sessionUpdate: 'plan_update',
+          plan: {
+            type: 'items',
+            planId: 'review',
+            entries: [
+              { content: 'Revisar la documentación', priority: 'high', status: 'completed' },
+              { content: 'Preparar el resumen', priority: 'medium', status: 'in_progress' },
+            ],
+          },
+        });
+      }
+      if (supportsSubagents) {
+        await update({
+          sessionUpdate: 'subagent_update',
+          sessionId: child,
+          title: 'Revisor de documentación',
+          description: 'Comprueba los ejemplos de la guía.',
+          state: { state: 'running' },
+        });
+        const childUpdate = (u: SessionUpdate) =>
+          conn.sessionUpdate({ sessionId: child, update: u });
+        await childUpdate({
+          sessionUpdate: 'session_message',
+          messageId: 'request',
+          senderSessionId: sessionId,
+          recipientSessionId: child,
+        });
+        for (const part of ['Comprueba ', 'los enlaces de la guía.']) {
+          await childUpdate({
+            sessionUpdate: 'session_message_chunk',
+            messageId: 'request',
+            content: text(part),
+          });
+        }
+        await childUpdate({
+          sessionUpdate: 'agent_message_chunk',
+          content: text('Los enlaces de la guía están actualizados.'),
+        });
+        await update({
+          sessionUpdate: 'subagent_update',
+          sessionId: child,
+          state: { state: 'idle', stopReason: 'end_turn' },
+        });
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (ptext === 'ACP_REMOVE_PLAN') {
+      if (supportsPlans) await update({ sessionUpdate: 'plan_removed', planId: 'review' });
+      return { stopReason: 'end_turn' };
+    }
     if (ptext === 'QUEUE_SHORT') {
       await sleep(FAST ? 400 : 1500);
       return { stopReason: 'end_turn' };
