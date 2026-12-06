@@ -1,3 +1,15 @@
+## [0.17.0](https://github.com/BOTOOM/devin-pocket/compare/v0.16.0...v0.17.0) (2026-12-06)
+
+### Features
+
+* recover closed ACP channels and support session/resume ([b72d159](https://github.com/BOTOOM/devin-pocket/commit/b72d159c51f33bae23aa1b0b3ec141765ce0a2f2))
+
+### Bug Fixes
+
+* keep queued prompts until the session is attached ([8a8ab8f](https://github.com/BOTOOM/devin-pocket/commit/8a8ab8fa1f117903780a6626075ea85259a89a26))
+* replay ACP session history after an uncertain reconnect ([572e958](https://github.com/BOTOOM/devin-pocket/commit/572e958c310cf4faa693b9c357850b8d0a5b5228))
+* route subagent updates during session resume ([b8ffd46](https://github.com/BOTOOM/devin-pocket/commit/b8ffd4686dfa14d37c08748db8f887380464c0ed))
+
 ## [0.16.0](https://github.com/BOTOOM/devin-pocket/compare/v0.15.0...v0.16.0) (2026-12-06)
 
 ### Features
