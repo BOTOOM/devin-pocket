@@ -330,6 +330,7 @@ export function Composer({
     >
       {(planControl || queueCount > 0) && (
         <Collapsible
+          className="flex flex-col"
           open={queueOpen && queueCount > 0}
           onOpenChange={setQueueOpen}
           onKeyDown={(e) => {
@@ -341,9 +342,28 @@ export function Composer({
             else queueTriggerRef.current?.focus();
           }}
         >
+          <div className="flex min-h-11 items-center gap-2 text-xs text-muted-foreground">
+            {planControl}
+            {queueCount > 0 && (
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="queue-trigger"
+                  ref={queueTriggerRef}
+                  className="flex min-h-11 items-center gap-1.5 rounded-md px-2 hover:bg-accent"
+                >
+                  <ListOrdered className="size-4" />
+                  {t('composer.queue', { count: queueCount })}
+                  <ChevronDown
+                    className={`size-3 transition-transform ${queueOpen ? '' : 'rotate-180'}`}
+                  />
+                </button>
+              </CollapsibleTrigger>
+            )}
+          </div>
           <CollapsibleContent asChild>
             <section
-              className="mb-1 max-h-[min(30dvh,16rem)] space-y-1.5 overflow-y-auto overscroll-contain rounded-xl border bg-card p-2"
+              className="order-first mb-1 max-h-[min(30dvh,16rem)] space-y-1.5 overflow-y-auto overscroll-contain rounded-xl border bg-card p-2"
               aria-label={t('composer.queue', { count: queueCount })}
             >
               {state?.queue.map((item) => {
@@ -461,25 +481,6 @@ export function Composer({
               })}
             </section>
           </CollapsibleContent>
-          <div className="flex min-h-11 items-center gap-2 text-xs text-muted-foreground">
-            {planControl}
-            {queueCount > 0 && (
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  data-testid="queue-trigger"
-                  ref={queueTriggerRef}
-                  className="flex min-h-11 items-center gap-1.5 rounded-md px-2 hover:bg-accent"
-                >
-                  <ListOrdered className="size-4" />
-                  {t('composer.queue', { count: queueCount })}
-                  <ChevronDown
-                    className={`size-3 transition-transform ${queueOpen ? '' : 'rotate-180'}`}
-                  />
-                </button>
-              </CollapsibleTrigger>
-            )}
-          </div>
         </Collapsible>
       )}
       {mentionOpen && (

@@ -338,9 +338,14 @@ for (const width of [390, 1440]) {
       }
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');
       await expect(queue).toHaveCount(0);
-      await trigger.click();
+      await trigger.focus();
+      await page.keyboard.press('Enter');
       await expect(trigger).toHaveAttribute('aria-expanded', 'true');
       await expect(queue).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(
+        queue.getByRole('button', { name: /Enviar ahora|Send now/i }).first(),
+      ).toBeFocused();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0);
       const panelBox = await queue.boundingBox();
