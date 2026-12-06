@@ -171,6 +171,19 @@ describe('ACP reconnect', () => {
         h.agent.onStatus((s) => statuses.push(s.phase));
         h.sessions.enqueue(sid, [{ type: 'text', text: 'CLOSE_CHANNEL' }]);
         const draft = h.sessions.enqueue(sid, [{ type: 'text', text: 'KEEP_QUEUED' }]);
+        if (process.platform === 'win32') {
+          // libuv won't close fd 1 on Windows; end the read stream while the child is still alive.
+          await c.waitFor(
+            (m) =>
+              m.type === 'session.event' &&
+              m.sessionId === sid &&
+              m.event.type === 'agentChunk' &&
+              m.event.text === 'Closing channel',
+          );
+          const child = h.agent['child'];
+          if (!child?.pid || child.exitCode !== null) throw new Error('missing live ACP child');
+          child.stdout.push(null);
+        }
         const reattached = await c.waitFor(
           (m) =>
             m.type === 'session.snapshot' &&
@@ -186,7 +199,7 @@ describe('ACP reconnect', () => {
         expect(reattached.state.turn).toBe('idle');
         expect(statuses).toEqual(['restarting', 'ready']);
         const stderr = readFileSync(h.stderrFile, 'utf8');
-        const pid = Number(stderr.match(/stdout closed pid=(\d+)/)?.[1]);
+        const pid = Number(stderr.match(/closing channel pid=(\d+)/)?.[1]);
         expect(pid).toBeGreaterThan(0);
         expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
         expect(stderr.match(/fake-agent: listening/g)).toHaveLength(2);

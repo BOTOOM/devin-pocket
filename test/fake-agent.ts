@@ -6,7 +6,6 @@
  * Otherwise: session/new|list|load reject with "not authenticated" until
  * authenticate() is called.
  */
-import { createWriteStream } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import {
   type Agent,
@@ -18,9 +17,7 @@ import {
 } from '@agentclientprotocol/sdk';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-// Own fd 1 in the EOF fixture: on Windows, Node's process.stdout keeps the stdio handle open.
 const closeChannel = process.env.FAKE_AGENT_CLOSE_CHANNEL === '1';
-const stdout = closeChannel ? createWriteStream('', { fd: 1 }) : process.stdout;
 
 let authenticated = process.env.FAKE_AGENT_AUTHED === '1';
 let sessionId = '';
@@ -884,13 +881,13 @@ const agent: Agent = {
       return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
     }
     if (ptext === 'CLOSE_CHANNEL' && closeChannel) {
+      process.stderr.write(`fake-agent: closing channel pid=${process.pid}\n`);
       await update({
         sessionUpdate: 'agent_message_chunk',
         content: text('Closing channel'),
       });
       await sleep(500);
-      process.stderr.write(`fake-agent: stdout closed pid=${process.pid}\n`);
-      stdout.end();
+      if (process.platform !== 'win32') process.stdout.end();
       await sleep(30_000);
       return { stopReason: 'end_turn' };
     }
@@ -976,7 +973,7 @@ const agent: Agent = {
 conn = new AgentSideConnection(
   () => agent,
   ndJsonStream(
-    Writable.toWeb(stdout) as WritableStream<Uint8Array>,
+    Writable.toWeb(process.stdout) as WritableStream<Uint8Array>,
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
   ),
 );
