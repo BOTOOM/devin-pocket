@@ -1,3 +1,4 @@
+import type { SessionState } from '@shared/protocol';
 import {
   Loader2,
   Lock,
@@ -41,9 +42,35 @@ import { useDesktop } from '@/lib/use-desktop';
 import { send } from '@/lib/ws';
 import { setViewingSession, useStore } from '@/store';
 
+function sessionWithRequest<K extends 'permission' | 'elicitation'>(
+  state: SessionState | undefined,
+  kind: K,
+  subagent?: string,
+): { sessionId: string; request: NonNullable<SessionState[K]>; subagent?: string } | undefined {
+  if (!state) return;
+  const request = state[kind];
+  if (request) return { sessionId: state.sessionId, request, subagent };
+  for (const item of state.items) {
+    if (item.kind !== 'subagent') continue;
+    const found = sessionWithRequest(item.child, kind, item.title ?? item.child.title ?? '');
+    if (found) return found;
+  }
+}
+
 export function ChatScreen({ sessionId }: { sessionId: string }) {
   const t = useT();
   const state = useStore((s) => s.open.get(sessionId));
+  const permission = sessionWithRequest(state, 'permission');
+  const elicitation = sessionWithRequest(state, 'elicitation');
+  const plans =
+    state?.plans.filter((p) => (p.kind === 'items' ? p.entries.length : p.content.trim())) ?? [];
+  const planEntries = plans.flatMap((p) => (p.kind === 'items' ? p.entries : []));
+  const planLabel = planEntries.length
+    ? t('plan.title', {
+        done: planEntries.filter((e) => e.status === 'completed').length,
+        total: planEntries.length,
+      })
+    : t('plan.markdown');
   const summary = useStore((s) => s.sessions.find((x) => x.sessionId === sessionId));
   const hydrated = useStore((s) => s.hydrated);
   const agent = useStore((s) => s.agent);
@@ -59,6 +86,9 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (desktop) setMobilePlanOpen(false);
   }, [desktop]);
+  useEffect(() => {
+    if (plans.length === 0) setMobilePlanOpen(false);
+  }, [plans.length]);
   const canForceClose = useStore((s) => s.agentInfo?.caps.forceClose === true);
   const [delOpen, setDelOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState(false);
@@ -308,9 +338,9 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
             state={state}
             agentReady={agent.phase === 'ready'}
             planControl={
-              state && state.plan.length > 0 ? (
+              plans.length > 0 ? (
                 <PlanControl
-                  plan={state.plan}
+                  plans={plans}
                   buttonRef={planTriggerRef}
                   open={desktop ? desktopPlanOpen : mobilePlanOpen}
                   onClick={() =>
@@ -322,7 +352,7 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
           />
         )}
 
-        {!desktop && state && state.plan.length > 0 && (
+        {!desktop && plans.length > 0 && (
           <Sheet open={mobilePlanOpen} onOpenChange={setMobilePlanOpen}>
             <SheetContent
               side="bottom"
@@ -334,21 +364,18 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
               }}
             >
               <SheetTitle className="sr-only">{t('plan.label')}</SheetTitle>
-              <SheetDescription className="sr-only">
-                {t('plan.title', {
-                  done: state.plan.filter((e) => e.status === 'completed').length,
-                  total: state.plan.length,
-                })}
-              </SheetDescription>
-              <PlanPanel plan={state.plan} onClose={() => setMobilePlanOpen(false)} />
+              <SheetDescription className="sr-only">{planLabel}</SheetDescription>
+              <PlanPanel
+                plans={plans}
+                collapsible={false}
+                onClose={() => setMobilePlanOpen(false)}
+              />
             </SheetContent>
           </Sheet>
         )}
 
-        {state?.permission && <PermissionSheet request={state.permission} sessionId={sessionId} />}
-        {state?.elicitation && (
-          <ElicitationSheet request={state.elicitation} sessionId={sessionId} />
-        )}
+        {permission && <PermissionSheet key={permission.request.requestId} {...permission} />}
+        {elicitation && <ElicitationSheet key={elicitation.request.requestId} {...elicitation} />}
 
         {!desktop && (
           <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
@@ -395,14 +422,15 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
           </DialogContent>
         </Dialog>
       </div>
-      {desktop && desktopPlanOpen && state && state.plan.length > 0 && (
+      {desktop && desktopPlanOpen && plans.length > 0 && (
         <aside
           data-testid="plan-sidebar"
           aria-label={t('plan.label')}
           className="flex w-64 shrink-0 flex-col border-l bg-card"
         >
           <PlanPanel
-            plan={state.plan}
+            plans={plans}
+            collapsible={false}
             onClose={() => {
               setDesktopPlanOpen(false);
               planTriggerRef.current?.focus();

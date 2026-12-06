@@ -1,3 +1,26 @@
+## [0.15.0](https://github.com/BOTOOM/devin-pocket/compare/v0.14.0...v0.15.0) (2026-12-06)
+
+### Features
+
+* show ACP subagents and plan updates ([00ed9bb](https://github.com/BOTOOM/devin-pocket/commit/00ed9bb5b7032100922a81cafe6288c423c07c8a))
+
+### Bug Fixes
+
+* finish subagent replies when work stops ([0bb1cf2](https://github.com/BOTOOM/devin-pocket/commit/0bb1cf20dbbebb2ed8d9665c94cc462484a77f96))
+* ignore ACP updates for closed sessions ([e257f4f](https://github.com/BOTOOM/devin-pocket/commit/e257f4f59efe5695cb72c50c907106557d110293))
+* settle requests when a subagent is cancelled ([49ce803](https://github.com/BOTOOM/devin-pocket/commit/49ce8036b42f072d4a549f22af49abd5e7c6909c))
+
+## [0.14.0](https://github.com/BOTOOM/devin-pocket/compare/v0.13.0...v0.14.0) (2026-12-06)
+
+### Features
+
+* **web:** raise image attachment upload limits ([b3db755](https://github.com/BOTOOM/devin-pocket/commit/b3db7557324d2164284e95efb575dc5807206bfb))
+
+### Bug Fixes
+
+* **web:** block sending while images are being read ([5797d16](https://github.com/BOTOOM/devin-pocket/commit/5797d163f3be9805c1cb34902c334700020dcb9b))
+* **web:** keep image prompts below the ACP message limit ([d3e5723](https://github.com/BOTOOM/devin-pocket/commit/d3e5723f245ba38c945d63e748c1413d6178dec2))
+
 ## [0.13.0](https://github.com/BOTOOM/devin-pocket/compare/v0.12.1...v0.13.0) (2026-12-06)
 
 ### Features

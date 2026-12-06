@@ -349,6 +349,14 @@ export class PocketServer {
     const { agent, sessions } = this.deps;
     const cmd = env.cmd;
     try {
+      if (
+        'sessionId' in cmd &&
+        sessions.isSubagent(cmd.sessionId) &&
+        cmd.type !== 'permission.respond' &&
+        cmd.type !== 'elicitation.respond'
+      ) {
+        throw new Error('subagent sessions are read-only');
+      }
       switch (cmd.type) {
         case 'auth.login': {
           await agent.authenticate(cmd.methodId);

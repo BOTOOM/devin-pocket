@@ -325,6 +325,150 @@ describe('devin-pocket server', () => {
     c.ws.close();
   });
 
+  it('negotiates plans and subagents, isolating child updates from the parent transcript', async () => {
+    const c = wsClient(h.port);
+    await c.waitFor((m) => m.type === 'hello');
+    c.send({ type: 'session.new', cwd: process.cwd() });
+    const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+    if (snap.type !== 'session.snapshot') throw new Error('expected session snapshot');
+    const { sessionId } = snap.state;
+    const childId = `${sessionId}-review`;
+    try {
+      c.send({ type: 'prompt', sessionId, blocks: [{ type: 'text', text: 'ACP_DELEGATE' }] });
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' && m.sessionId === sessionId && m.event.type === 'turnEnded',
+      );
+      const state = h.sessions.openStates().find((s) => s.sessionId === sessionId);
+      expect(state?.plans).toMatchObject([{ id: 'review', kind: 'items' }]);
+      expect(state?.items.map((i) => i.kind)).toEqual(['user', 'subagent']);
+      expect(state?.items[1]).toMatchObject({
+        title: 'Revisor de documentación',
+        activity: { state: 'idle', stopReason: 'end_turn' },
+        child: {
+          sessionId: childId,
+          items: [
+            {
+              kind: 'sessionMessage',
+              blocks: [{ type: 'text', text: 'Comprueba los enlaces de la guía.' }],
+            },
+            { kind: 'agent', text: 'Los enlaces de la guía están actualizados.' },
+          ],
+        },
+      });
+      expect(h.sessions.openStates().some((s) => s.sessionId === childId)).toBe(false);
+      c.send({ type: 'session.open', cwd: process.cwd(), sessionId: childId }, 'open-child');
+      expect(await c.waitFor((m) => m.type === 'ack' && m.id === 'open-child')).toMatchObject({
+        ok: false,
+        error: 'subagent sessions are read-only',
+      });
+      c.send({ type: 'prompt', sessionId, blocks: [{ type: 'text', text: 'ACP_REMOVE_PLAN' }] });
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' && m.sessionId === sessionId && m.event.type === 'planRemoved',
+      );
+      expect(h.sessions.openStates().find((s) => s.sessionId === sessionId)?.plans).toEqual([]);
+    } finally {
+      c.ws.close();
+    }
+  });
+
+  it('does not advertise a closed session after late ACP updates on reconnect', async () => {
+    const { sessionId } = await h.sessions.create(process.cwd());
+    h.sessions.close(sessionId);
+    h.sessions.handleNotification({
+      sessionId,
+      update: { sessionUpdate: 'subagent_update', sessionId: 'late-child', title: 'Late child' },
+    });
+    h.sessions.handleNotification({
+      sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Late reply' },
+      },
+    });
+
+    const c = wsClient(h.port);
+    try {
+      const hello = await c.waitFor((m) => m.type === 'hello');
+      if (hello.type !== 'hello') throw new Error('expected hello');
+      expect(hello.open.some((s) => s.sessionId === sessionId)).toBe(false);
+      expect(h.sessions.isSubagent('late-child')).toBe(false);
+
+      await h.sessions.open(sessionId, process.cwd());
+      const reopened = h.sessions.openStates().find((s) => s.sessionId === sessionId);
+      expect(reopened?.items[0]).toMatchObject({ kind: 'user' });
+      expect(reopened?.items.some((item) => item.kind === 'subagent')).toBe(false);
+    } finally {
+      c.ws.close();
+    }
+  });
+
+  it('cancels only the confirmed subagent’s pending permission and elicitation', async () => {
+    const { sessionId } = await h.sessions.create(process.cwd());
+    const childId = `${sessionId}-child`;
+    const siblingId = `${sessionId}-sibling`;
+    const reportChild = (
+      id: string,
+      state: Extract<SessionUpdate, { sessionUpdate: 'subagent_update' }>['state'],
+    ) =>
+      h.sessions.handleNotification({
+        sessionId,
+        update: { sessionUpdate: 'subagent_update', sessionId: id, state },
+      });
+    const childState = (id: string) =>
+      h.sessions
+        .openStates()
+        .find((s) => s.sessionId === sessionId)
+        ?.items.find((item) => item.kind === 'subagent' && item.child.sessionId === id);
+    const requestPermission = (id: string) =>
+      h.sessions.requestPermission(id, {
+        sessionId: id,
+        toolCall: { toolCallId: 'tool' },
+        options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow' }],
+      });
+
+    try {
+      reportChild(childId, { state: 'requires_action' });
+      reportChild(siblingId, { state: 'requires_action' });
+      const permission = requestPermission(childId);
+      const siblingPermission = requestPermission(siblingId);
+      const elicitation = h.sessions.requestElicitation({
+        sessionId: childId,
+        mode: 'form',
+        message: 'Confirm',
+        requestedSchema: { type: 'object', properties: {} },
+      });
+
+      reportChild(childId, { state: 'unknown' });
+      expect(childState(childId)).toMatchObject({
+        child: { permission: expect.any(Object), elicitation: expect.any(Object) },
+      });
+
+      reportChild(childId, { state: 'idle', stopReason: 'cancelled' });
+      expect(childState(childId)).toMatchObject({
+        child: { permission: undefined, elicitation: undefined },
+      });
+      expect(await permission).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(await elicitation).toEqual({ action: 'cancel' });
+
+      const sibling = childState(siblingId);
+      if (sibling?.kind !== 'subagent' || !sibling.child.permission)
+        throw new Error('missing sibling permission');
+      expect(
+        h.sessions.respondPermission(sibling.child.permission.requestId, {
+          kind: 'selected',
+          optionId: 'allow',
+        }),
+      ).toBe(true);
+      expect(await siblingPermission).toEqual({
+        outcome: { outcome: 'selected', optionId: 'allow' },
+      });
+    } finally {
+      h.sessions.close(sessionId);
+    }
+  });
+
   it('elicitation form → respond → agent gets the content', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');
@@ -774,6 +918,49 @@ describe('devin-pocket server', () => {
 });
 
 describe('normalizeUpdate', () => {
+  it('normalizes legacy and modern plans without conflating their identities', () => {
+    const entries = [{ content: 'Check result', priority: 'medium', status: 'completed' }] as const;
+    expect(normalizeUpdate({ sessionUpdate: 'plan', entries: [...entries] })).toEqual([
+      { type: 'plan', plan: { id: null, kind: 'items', entries } },
+    ]);
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'items', planId: '1', entries: [...entries] },
+      }),
+    ).toEqual([{ type: 'plan', plan: { id: '1', kind: 'items', entries } }]);
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: '1', content: '# Plan' },
+      }),
+    ).toEqual([{ type: 'plan', plan: { id: '1', kind: 'markdown', content: '# Plan' } }]);
+    expect(normalizeUpdate({ sessionUpdate: 'plan_removed', planId: '1' })).toEqual([
+      { type: 'planRemoved', id: '1' },
+    ]);
+  });
+
+  it('preserves explicit clears on subagents and session messages', () => {
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child',
+        title: null,
+        state: null,
+      }),
+    ).toMatchObject([{ type: 'subagent', sessionId: 'child', title: null, activity: null }]);
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'session_message',
+        messageId: 'message',
+        senderSessionId: null,
+        content: null,
+      }),
+    ).toMatchObject([
+      { type: 'sessionMessage', messageId: 'message', senderSessionId: null, blocks: null },
+    ]);
+  });
+
   it('maps the real Devin update shapes', () => {
     const text = (t: string) => ({ type: 'text' as const, text: t });
     expect(

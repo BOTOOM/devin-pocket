@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { ClientEnvelope, ServerMessage } from '../src/shared/protocol';
+import type { ClientEnvelope, ServerMessage, SessionPlan } from '../src/shared/protocol';
 import { startSession } from './session-helpers';
 import './theme-screens';
 import './responsive-screens';
@@ -73,6 +73,74 @@ test('fake agent home → session → prompt → permission → tool and usage',
   await expect(input).toHaveCSS('overflow-y', 'hidden');
   await expect.poll(async () => (await input.boundingBox())?.height).toBe(wideHeight);
   await expect(input).toHaveValue(draft);
+});
+
+test('live item and markdown plans share the compact mobile sheet and desktop rail', async ({
+  page,
+}) => {
+  const markdown: SessionPlan = {
+    id: 'notes',
+    kind: 'markdown',
+    content: '# Rollout notes\n\nKeep queued messages beside the composer.',
+  };
+  const plans: SessionPlan[] = [
+    { id: null, kind: 'items', entries: [{ content: 'Legacy step', status: 'pending' }] },
+    {
+      id: 'review',
+      kind: 'items',
+      entries: [
+        { content: 'Review files', status: 'completed' },
+        { content: 'Verify rollout', status: 'in_progress' },
+      ],
+    },
+    markdown,
+  ];
+  let updatePlans: (next: SessionPlan[]) => void = () => {
+    throw new Error('Session snapshot not received');
+  };
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((raw) => {
+      const message = JSON.parse(String(raw)) as ServerMessage;
+      if (message.type === 'session.snapshot') {
+        updatePlans = (next) =>
+          ws.send(JSON.stringify({ ...message, state: { ...message.state, plans: next } }));
+        updatePlans(plans);
+      } else ws.send(raw);
+    });
+  });
+  await page.goto('/#/');
+  await startSession(page);
+  const trigger = page.getByTestId('plan-trigger');
+  const sheet = page.getByRole('dialog');
+  await expect(trigger).toContainText('1/3');
+  await expect(sheet).toHaveCount(0);
+  await trigger.click();
+  await expect(sheet.getByRole('listitem')).toHaveCount(3);
+  await expect(sheet.getByRole('heading', { name: 'Rollout notes' })).toBeVisible();
+  updatePlans([markdown]);
+  await expect(trigger).toHaveText('Plan');
+  await expect(sheet.getByRole('listitem')).toHaveCount(0);
+  await expect(sheet.getByRole('heading', { name: 'Rollout notes' })).toBeVisible();
+  updatePlans([]);
+  await expect(trigger).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
+  updatePlans(plans);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(sheet).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rail = page.getByTestId('plan-sidebar');
+  await expect(rail.getByRole('listitem')).toHaveCount(3);
+  await expect(rail.getByRole('heading', { name: 'Rollout notes' })).toBeVisible();
+  updatePlans([markdown]);
+  await expect(rail.getByRole('listitem')).toHaveCount(0);
+  await expect(rail.getByRole('heading', { name: 'Rollout notes' })).toBeVisible();
+  updatePlans([
+    { id: 'empty', kind: 'items', entries: [] },
+    { id: 'blank', kind: 'markdown', content: '  ' },
+  ]);
+  await expect(rail).toHaveCount(0);
+  await expect(trigger).toHaveCount(0);
 });
 
 test('compact controls stay on one row with long settings on a narrow phone', async ({ page }) => {

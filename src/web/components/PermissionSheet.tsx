@@ -16,9 +16,11 @@ import { send } from '@/lib/ws';
 export function PermissionSheet({
   request,
   sessionId,
+  subagent,
 }: {
   request: PermissionRequest;
   sessionId: string;
+  subagent?: string;
 }) {
   const t = useT();
 
@@ -52,7 +54,12 @@ export function PermissionSheet({
             <ShieldAlert className="size-5 text-warning" />
             {t('perm.title')}
           </SheetTitle>
-          <SheetDescription className="text-left">{request.title}</SheetDescription>
+          <SheetDescription className="text-left">
+            {subagent !== undefined && (
+              <span className="block">{subagent || t('subagent.title')}</span>
+            )}
+            {request.title}
+          </SheetDescription>
         </SheetHeader>
 
         <div className="space-y-2 pb-2">
