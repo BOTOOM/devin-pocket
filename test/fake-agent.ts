@@ -23,6 +23,8 @@ let sessionId = '';
 let cancelled = false;
 let promptCount = 0;
 let conn: AgentSideConnection;
+let supportsPlans = false;
+let supportsSubagents = false;
 
 function update(u: SessionUpdate): Promise<void> {
   if (!sessionId) return Promise.resolve();
@@ -593,7 +595,9 @@ const NOT_AUTHENTICATED = () =>
   );
 
 const agent: Agent = {
-  async initialize() {
+  async initialize({ clientCapabilities }) {
+    supportsPlans = clientCapabilities?.plan != null;
+    supportsSubagents = clientCapabilities?.subagents != null;
     // pushes account quota like the real agent's billingInformation notification
     setTimeout(
       () =>
@@ -852,6 +856,60 @@ const agent: Agent = {
     process.stderr.write(`fake-agent: prompt #${promptCount}: ${ptext.slice(0, 80)}\n`);
     void update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: ptext } });
     cancelled = false;
+    if (ptext === 'ACP_DELEGATE') {
+      const child = `${sessionId}-review`;
+      if (supportsPlans) {
+        await update({
+          sessionUpdate: 'plan_update',
+          plan: {
+            type: 'items',
+            planId: 'review',
+            entries: [
+              { content: 'Revisar la documentación', priority: 'high', status: 'completed' },
+              { content: 'Preparar el resumen', priority: 'medium', status: 'in_progress' },
+            ],
+          },
+        });
+      }
+      if (supportsSubagents) {
+        await update({
+          sessionUpdate: 'subagent_update',
+          sessionId: child,
+          title: 'Revisor de documentación',
+          description: 'Comprueba los ejemplos de la guía.',
+          state: { state: 'running' },
+        });
+        const childUpdate = (u: SessionUpdate) =>
+          conn.sessionUpdate({ sessionId: child, update: u });
+        await childUpdate({
+          sessionUpdate: 'session_message',
+          messageId: 'request',
+          senderSessionId: sessionId,
+          recipientSessionId: child,
+        });
+        for (const part of ['Comprueba ', 'los enlaces de la guía.']) {
+          await childUpdate({
+            sessionUpdate: 'session_message_chunk',
+            messageId: 'request',
+            content: text(part),
+          });
+        }
+        await childUpdate({
+          sessionUpdate: 'agent_message_chunk',
+          content: text('Los enlaces de la guía están actualizados.'),
+        });
+        await update({
+          sessionUpdate: 'subagent_update',
+          sessionId: child,
+          state: { state: 'idle', stopReason: 'end_turn' },
+        });
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (ptext === 'ACP_REMOVE_PLAN') {
+      if (supportsPlans) await update({ sessionUpdate: 'plan_removed', planId: 'review' });
+      return { stopReason: 'end_turn' };
+    }
     if (ptext === 'QUEUE_SHORT') {
       await sleep(FAST ? 400 : 1500);
       return { stopReason: 'end_turn' };

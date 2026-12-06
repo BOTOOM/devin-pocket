@@ -5,6 +5,84 @@ import { applyEvent, initialSessionState } from '../src/shared/reducer.js';
 const at = 1_000;
 
 describe('shared reducer', () => {
+  it('replaces and removes just the addressed plan, including a change of kind', () => {
+    let s = initialSessionState('s', '/tmp');
+    s = applyEvent(s, { type: 'plan', plan: { id: null, kind: 'items', entries: [] } });
+    s = applyEvent(s, { type: 'plan', plan: { id: 'a', kind: 'items', entries: [] } });
+    s = applyEvent(s, { type: 'plan', plan: { id: 'b', kind: 'markdown', content: 'B' } });
+    s = applyEvent(s, { type: 'plan', plan: { id: 'a', kind: 'markdown', content: 'A' } });
+    s = applyEvent(s, { type: 'planRemoved', id: 'missing' });
+    expect(s.plans).toEqual([
+      { id: null, kind: 'items', entries: [] },
+      { id: 'a', kind: 'markdown', content: 'A' },
+      { id: 'b', kind: 'markdown', content: 'B' },
+    ]);
+    s = applyEvent(s, { type: 'planRemoved', id: 'a' });
+    expect(s.plans.map((p) => p.id)).toEqual([null, 'b']);
+    expect(applyEvent(s, { type: 'loading', loading: true }).plans).toEqual([]);
+  });
+
+  it('patches a subagent and its messages in place without touching the parent transcript', () => {
+    let s = initialSessionState('s', '/tmp');
+    s = applyEvent(s, {
+      type: 'subagent',
+      sessionId: 'child',
+      title: 'April',
+      description: 'Reviewer',
+      activity: { state: 'running' },
+    });
+    const cardId = s.items[0]?.id;
+    s = applyEvent(s, {
+      type: 'childEvent',
+      path: ['child'],
+      event: {
+        type: 'sessionMessage',
+        messageId: 'm',
+        senderSessionId: 's',
+        blocks: [{ type: 'text', text: 'Review' }],
+      },
+    });
+    s = applyEvent(s, {
+      type: 'childEvent',
+      path: ['child'],
+      event: { type: 'sessionMessage', messageId: 'm', recipientSessionId: 'child' },
+    });
+    s = applyEvent(s, { type: 'subagent', sessionId: 'child', description: null, activity: null });
+    s = applyEvent(s, {
+      type: 'sessionMessage',
+      messageId: 'm',
+      blocks: [{ type: 'text', text: 'Root message' }],
+    });
+    expect(s.items).toMatchObject([
+      {
+        kind: 'subagent',
+        id: cardId,
+        title: 'April',
+        activity: null,
+        description: null,
+        child: {
+          items: [
+            {
+              kind: 'sessionMessage',
+              senderSessionId: 's',
+              recipientSessionId: 'child',
+              blocks: [{ type: 'text', text: 'Review' }],
+            },
+          ],
+        },
+      },
+      { kind: 'sessionMessage', blocks: [{ type: 'text', text: 'Root message' }] },
+    ]);
+    s = applyEvent(s, {
+      type: 'childEvent',
+      path: ['child'],
+      event: { type: 'sessionMessage', messageId: 'm', senderSessionId: null, blocks: null },
+    });
+    expect(s.items[0]).toMatchObject({
+      child: { items: [{ senderSessionId: null, recipientSessionId: 'child', blocks: [] }] },
+    });
+  });
+
   it('merges streaming agent chunks and finishes on turn end', () => {
     let s = initialSessionState('s', '/tmp');
     s = applyEvent(s, { type: 'turnStarted' }, at);

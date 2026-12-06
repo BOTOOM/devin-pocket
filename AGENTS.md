@@ -211,6 +211,13 @@ are auto-cancelled so the agent falls back), `fs/read_text_file`,
 `fs/write_text_file`, `terminal/*`, plus Cognition extension
 notifications `_cognition.ai/turn_stats` and `_cognition.ai/output`.
 
+Pocket advertises the ACP v1 `subagents` and `plan` client capabilities.
+`subagent_update` announces or patches a child; child traffic stays in its
+read-only transcript card. `session_message` and `session_message_chunk` render
+separately from user/assistant messages. `plan_update` replaces an item or
+Markdown plan by ID, and `plan_removed` clears only that ID. Older agents can
+still send the legacy `plan` checklist.
+
 **Process model (CLI ≥3000.13.4)**: `devin acp` accepts `--process-model
 daemon|in-process`. Under `daemon` sessions live in the shared `devin daemon`
 (auto-starts) — they survive devin-pocket restarts and can be open in several

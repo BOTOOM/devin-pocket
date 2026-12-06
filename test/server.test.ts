@@ -211,6 +211,54 @@ describe('devin-pocket server', () => {
     c.ws.close();
   });
 
+  it('negotiates plans and subagents, isolating child updates from the parent transcript', async () => {
+    const c = wsClient(h.port);
+    await c.waitFor((m) => m.type === 'hello');
+    c.send({ type: 'session.new', cwd: process.cwd() });
+    const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+    if (snap.type !== 'session.snapshot') throw new Error('expected session snapshot');
+    const { sessionId } = snap.state;
+    const childId = `${sessionId}-review`;
+    try {
+      c.send({ type: 'prompt', sessionId, blocks: [{ type: 'text', text: 'ACP_DELEGATE' }] });
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' && m.sessionId === sessionId && m.event.type === 'turnEnded',
+      );
+      const state = h.sessions.openStates().find((s) => s.sessionId === sessionId);
+      expect(state?.plans).toMatchObject([{ id: 'review', kind: 'items' }]);
+      expect(state?.items.map((i) => i.kind)).toEqual(['user', 'subagent']);
+      expect(state?.items[1]).toMatchObject({
+        title: 'Revisor de documentación',
+        activity: { state: 'idle', stopReason: 'end_turn' },
+        child: {
+          sessionId: childId,
+          items: [
+            {
+              kind: 'sessionMessage',
+              blocks: [{ type: 'text', text: 'Comprueba los enlaces de la guía.' }],
+            },
+            { kind: 'agent', text: 'Los enlaces de la guía están actualizados.' },
+          ],
+        },
+      });
+      expect(h.sessions.openStates().some((s) => s.sessionId === childId)).toBe(false);
+      c.send({ type: 'session.open', cwd: process.cwd(), sessionId: childId }, 'open-child');
+      expect(await c.waitFor((m) => m.type === 'ack' && m.id === 'open-child')).toMatchObject({
+        ok: false,
+        error: 'subagent sessions are read-only',
+      });
+      c.send({ type: 'prompt', sessionId, blocks: [{ type: 'text', text: 'ACP_REMOVE_PLAN' }] });
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' && m.sessionId === sessionId && m.event.type === 'planRemoved',
+      );
+      expect(h.sessions.openStates().find((s) => s.sessionId === sessionId)?.plans).toEqual([]);
+    } finally {
+      c.ws.close();
+    }
+  });
+
   it('elicitation form → respond → agent gets the content', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');
@@ -660,6 +708,49 @@ describe('devin-pocket server', () => {
 });
 
 describe('normalizeUpdate', () => {
+  it('normalizes legacy and modern plans without conflating their identities', () => {
+    const entries = [{ content: 'Check result', priority: 'medium', status: 'completed' }] as const;
+    expect(normalizeUpdate({ sessionUpdate: 'plan', entries: [...entries] })).toEqual([
+      { type: 'plan', plan: { id: null, kind: 'items', entries } },
+    ]);
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'items', planId: '1', entries: [...entries] },
+      }),
+    ).toEqual([{ type: 'plan', plan: { id: '1', kind: 'items', entries } }]);
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: '1', content: '# Plan' },
+      }),
+    ).toEqual([{ type: 'plan', plan: { id: '1', kind: 'markdown', content: '# Plan' } }]);
+    expect(normalizeUpdate({ sessionUpdate: 'plan_removed', planId: '1' })).toEqual([
+      { type: 'planRemoved', id: '1' },
+    ]);
+  });
+
+  it('preserves explicit clears on subagents and session messages', () => {
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child',
+        title: null,
+        state: null,
+      }),
+    ).toMatchObject([{ type: 'subagent', sessionId: 'child', title: null, activity: null }]);
+    expect(
+      normalizeUpdate({
+        sessionUpdate: 'session_message',
+        messageId: 'message',
+        senderSessionId: null,
+        content: null,
+      }),
+    ).toMatchObject([
+      { type: 'sessionMessage', messageId: 'message', senderSessionId: null, blocks: null },
+    ]);
+  });
+
   it('maps the real Devin update shapes', () => {
     const text = (t: string) => ({ type: 'text' as const, text: t });
     expect(
