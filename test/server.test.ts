@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +11,12 @@ import { normalizeUpdate } from '../src/server/acp/normalize.js';
 import { PocketServer } from '../src/server/http.js';
 import { Logger, StderrSink } from '../src/server/log.js';
 import { SessionManager } from '../src/server/sessions.js';
+import {
+  MAX_IMAGE_BYTES,
+  MAX_PROMPT_IMAGE_BYTES,
+  MAX_PROMPT_IMAGES,
+  MAX_WS_PAYLOAD_BYTES,
+} from '../src/shared/attachments.js';
 import { estimateCost } from '../src/shared/cost.js';
 import type { ClientEnvelope, ServerMessage } from '../src/shared/protocol.js';
 
@@ -303,6 +311,112 @@ describe('devin-pocket server', () => {
     const hello = await c.waitFor((m) => m.type === 'hello');
     expect(hello.type).toBe('hello');
     c.ws.close();
+  });
+
+  it.each([
+    { name: 'a 2 MiB image', sizes: [2 * 1024 * 1024] },
+    { name: 'two 10 MiB images in one prompt', sizes: [10 * 1024 * 1024, 10 * 1024 * 1024] },
+  ])('forwards $name from WebSocket to ACP intact', async ({ sizes }) => {
+    const c = wsClient(h.port);
+    try {
+      await c.waitFor((m) => m.type === 'hello');
+      c.send({ type: 'session.new', cwd: process.cwd() });
+      const snapshot = await c.waitFor((m) => m.type === 'session.snapshot');
+      if (snapshot.type !== 'session.snapshot') throw new Error('expected snapshot');
+      const { sessionId } = snapshot.state;
+      const images = sizes.map((size, index) => {
+        const bytes = Buffer.alloc(size, 0xff - index);
+        return {
+          block: { type: 'image' as const, mimeType: 'image/jpeg', data: bytes.toString('base64') },
+          digest: createHash('sha256').update(bytes).digest('hex'),
+        };
+      });
+      const expected = images.map(({ digest }) => `Received image/jpeg ${digest}`).join('\n');
+      c.send(
+        {
+          type: 'prompt.enqueue',
+          sessionId,
+          blocks: [{ type: 'text', text: 'REPORT_IMAGE' }, ...images.map(({ block }) => block)],
+        },
+        'large-image',
+      );
+      expect(await c.waitFor((m) => m.type === 'ack' && m.id === 'large-image')).toMatchObject({
+        ok: true,
+      });
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' &&
+          m.sessionId === sessionId &&
+          m.event.type === 'agentChunk' &&
+          m.event.text === expected,
+      );
+      const ended = await c.waitFor(
+        (m) =>
+          m.type === 'session.event' && m.sessionId === sessionId && m.event.type === 'turnEnded',
+      );
+      expect(ended).toMatchObject({ event: { stopReason: 'end_turn' } });
+      expect(h.agent.status.phase).toBe('ready');
+      c.send({ type: 'session.close', sessionId }, 'close-image-session');
+      await c.waitFor((m) => m.type === 'ack' && m.id === 'close-image-session');
+    } finally {
+      c.ws.close();
+    }
+  });
+
+  it('rejects image budget violations without closing the WebSocket', async () => {
+    const c = wsClient(h.port);
+    const image = (bytes: number) => ({
+      type: 'image' as const,
+      mimeType: 'image/png',
+      data: Buffer.alloc(bytes).toString('base64'),
+    });
+    const commands = [
+      {
+        type: 'prompt',
+        blocks: [image(MAX_IMAGE_BYTES + 1)],
+        error: 'Image exceeds 10 MiB',
+      },
+      {
+        type: 'prompt.enqueue',
+        blocks: Array.from({ length: MAX_PROMPT_IMAGES + 1 }, () => image(1)),
+        error: 'Maximum 8 images per prompt',
+      },
+      {
+        type: 'prompt.update',
+        blocks: [image(MAX_IMAGE_BYTES), image(MAX_PROMPT_IMAGE_BYTES - MAX_IMAGE_BYTES), image(1)],
+        error: 'Prompt images exceed 20 MiB total',
+      },
+    ] satisfies {
+      type: 'prompt' | 'prompt.enqueue' | 'prompt.update';
+      blocks: ReturnType<typeof image>[];
+      error: string;
+    }[];
+    try {
+      await c.waitFor((m) => m.type === 'hello');
+      for (const { type, blocks, error } of commands) {
+        c.send({ type, sessionId: 'unused', id: 'unused', blocks }, type);
+        expect(await c.waitFor((m) => m.type === 'ack' && m.id === type)).toMatchObject({
+          ok: false,
+          error,
+        });
+      }
+      expect(c.ws.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      c.ws.close();
+    }
+  });
+
+  it('closes a WebSocket that sends more than the transport limit', async () => {
+    const c = wsClient(h.port);
+    try {
+      await c.waitFor((m) => m.type === 'hello');
+      const closed = once(c.ws, 'close');
+      c.ws.send(Buffer.alloc(MAX_WS_PAYLOAD_BYTES + 1));
+      const [code] = await closed;
+      expect(code).toBe(1009);
+    } finally {
+      c.ws.terminate();
+    }
   });
 
   it('session.new → snapshot + configOptions + modes', async () => {

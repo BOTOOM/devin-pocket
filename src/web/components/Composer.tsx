@@ -1,3 +1,9 @@
+import {
+  base64ByteLength,
+  MAX_IMAGE_BYTES,
+  MAX_PROMPT_IMAGE_BYTES,
+  MAX_PROMPT_IMAGES,
+} from '@shared/attachments';
 import type { ContentBlock, FsEntry, SessionState } from '@shared/protocol';
 import { pickModelOptions } from '@shared/reducer';
 import {
@@ -29,7 +35,6 @@ import { useStore } from '@/store';
 type Mention = DraftMention;
 
 const MENTION_MAX = 30;
-const IMAGE_MAX_BYTES = 1.5 * 1024 * 1024;
 
 export function Composer({
   sessionId,
@@ -55,6 +60,7 @@ export function Composer({
   const [fsLoading, setFsLoading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isReadingImages, setIsReadingImages] = useState(false);
   const [queueOpen, setQueueOpen] = useState(true);
   const [overflow, setOverflow] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -62,6 +68,7 @@ export function Composer({
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fsSeq = useRef(0);
   const submitting = useRef(false);
+  const readingImages = useRef(false);
   // Drop stale FileReader results when an edit is cancelled.
   const draftEpoch = useRef(0);
   const dictation = useDictation((transcript) => {
@@ -158,7 +165,7 @@ export function Composer({
   };
 
   const submit = useCallback(async () => {
-    if (submitting.current) return;
+    if (submitting.current || readingImages.current) return;
     dictation.cancel();
     const blocks: ContentBlock[] = [];
     const trimmed = text.trim();
@@ -211,26 +218,63 @@ export function Composer({
     setMentions([]);
   };
 
-  const onFiles = async (files: FileList | null) => {
-    if (!files) return;
+  const onFiles = async (files: File[]) => {
+    if (!files.length || readingImages.current) return;
+    readingImages.current = true;
+    setIsReadingImages(true);
     const epoch = draftEpoch.current;
-    const out: typeof images = [];
-    for (const f of Array.from(files).slice(0, 8)) {
-      if (f.size > IMAGE_MAX_BYTES) {
-        void import('sonner').then(({ toast }) =>
-          toast.warning(t('composer.imageTooLarge', { name: f.name })),
-        );
-        continue;
+    const added: DraftImage[] = [];
+    let totalBytes = images.reduce((total, img) => total + base64ByteLength(img.data), 0);
+    let totalWarningShown = false;
+    try {
+      const { toast } = await import('sonner');
+      for (const file of files) {
+        if (draftEpoch.current !== epoch) return;
+        if (images.length + added.length >= MAX_PROMPT_IMAGES) {
+          toast.warning(t('composer.imageCountLimit', { count: MAX_PROMPT_IMAGES }));
+          break;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          toast.warning(
+            t('composer.imageTooLarge', { name: file.name, limit: MAX_IMAGE_BYTES / 1024 ** 2 }),
+          );
+          continue;
+        }
+        if (totalBytes + file.size > MAX_PROMPT_IMAGE_BYTES) {
+          if (!totalWarningShown) {
+            toast.warning(
+              t('composer.imageTotalLimit', { limit: MAX_PROMPT_IMAGE_BYTES / 1024 ** 2 }),
+            );
+            totalWarningShown = true;
+          }
+          continue;
+        }
+        const data = await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+          reader.onerror = reader.onabort = () => resolve(null);
+          reader.readAsDataURL(file);
+        });
+        if (draftEpoch.current !== epoch) return;
+        if (data === null) {
+          toast.warning(t('composer.imageReadError', { name: file.name }));
+          continue;
+        }
+        added.push({ data, mimeType: file.type || 'image/png', name: file.name });
+        totalBytes += file.size;
       }
-      const data = await new Promise<string>((res) => {
-        const r = new FileReader();
-        r.onload = () => res(String(r.result).split(',')[1] ?? '');
-        r.readAsDataURL(f);
-      });
-      out.push({ data, mimeType: f.type || 'image/png', name: f.name });
+      if (draftEpoch.current === epoch && added.length) setImages((prev) => [...prev, ...added]);
+    } finally {
+      readingImages.current = false;
+      setIsReadingImages(false);
     }
-    if (draftEpoch.current === epoch) setImages((prev) => [...prev, ...out]);
   };
+
+  useEffect(() => {
+    return () => {
+      draftEpoch.current++;
+    };
+  }, []);
 
   // Editing a queued prompt borrows the composer; that text is not the draft.
   useEffect(() => {
@@ -320,6 +364,7 @@ export function Composer({
                       aria-label={t('composer.editQueued')}
                       disabled={
                         isSubmitting ||
+                        isReadingImages ||
                         editingId != null ||
                         !!text.trim() ||
                         images.length > 0 ||
@@ -462,7 +507,11 @@ export function Composer({
         accept="image/*"
         multiple
         hidden
-        onChange={(e) => onFiles(e.target.files)}
+        onChange={(e) => {
+          const files = Array.from(e.currentTarget.files ?? []);
+          e.currentTarget.value = '';
+          void onFiles(files);
+        }}
       />
       <div className="min-w-0 rounded-xl border border-input bg-card shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
         <DictationStatus dictation={dictation} />
@@ -490,7 +539,7 @@ export function Composer({
               size="icon"
               className="size-10 shrink-0"
               aria-label={t('composer.attach')}
-              disabled={modelImages === false}
+              disabled={modelImages === false || isReadingImages}
               title={modelImages === false ? t('composer.noImages') : undefined}
               onClick={() => fileRef.current?.click()}
             >
@@ -554,6 +603,7 @@ export function Composer({
               disabled={
                 !agentReady ||
                 isSubmitting ||
+                isReadingImages ||
                 (!text.trim() && images.length === 0 && mentions.length === 0)
               }
               aria-busy={isSubmitting}

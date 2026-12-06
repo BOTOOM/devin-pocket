@@ -5,11 +5,19 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
+import {
+  base64ByteLength,
+  MAX_IMAGE_BYTES,
+  MAX_PROMPT_IMAGE_BYTES,
+  MAX_PROMPT_IMAGES,
+  MAX_WS_PAYLOAD_BYTES,
+} from '../shared/attachments.js';
 import { estimateCost } from '../shared/cost.js';
 import type {
   AuthStatus,
   BillingInfo,
   ClientEnvelope,
+  ContentBlock,
   ErrorCode,
   LocalPort,
   PairedDevice,
@@ -44,6 +52,22 @@ const Envelope = z.object({
   id: z.string(),
   cmd: z.object({ type: z.string() }).passthrough(),
 });
+
+function validatePromptImages(blocks: ContentBlock[]): void {
+  let count = 0;
+  let total = 0;
+  for (const block of blocks) {
+    if (block.type !== 'image') continue;
+    if (++count > MAX_PROMPT_IMAGES)
+      throw new Error(`Maximum ${MAX_PROMPT_IMAGES} images per prompt`);
+    const bytes = base64ByteLength(block.data);
+    if (bytes > MAX_IMAGE_BYTES)
+      throw new Error(`Image exceeds ${MAX_IMAGE_BYTES / 1024 ** 2} MiB`);
+    total += bytes;
+    if (total > MAX_PROMPT_IMAGE_BYTES)
+      throw new Error(`Prompt images exceed ${MAX_PROMPT_IMAGE_BYTES / 1024 ** 2} MiB total`);
+  }
+}
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -197,8 +221,7 @@ export class PocketServer {
     this.http.on('clientError', (_error, socket) => rejectMalformed(socket));
     this.wss = new WebSocketServer({
       server: this.http,
-      // prompts can carry base64 images (composer caps ~1.5 MB per file)
-      maxPayload: 2 * 1024 * 1024,
+      maxPayload: MAX_WS_PAYLOAD_BYTES,
       verifyClient: (info, done) => {
         const req = info.req;
         if (req.url?.split('?')[0] !== '/ws')
@@ -378,16 +401,19 @@ export class PocketServer {
           break;
         }
         case 'prompt': {
+          validatePromptImages(cmd.blocks);
           const r = await sessions.prompt(cmd.sessionId, cmd.blocks);
           this.ack(ws, env.id, true, r);
           break;
         }
         case 'prompt.enqueue': {
+          validatePromptImages(cmd.blocks);
           const id = sessions.enqueue(cmd.sessionId, cmd.blocks);
           this.ack(ws, env.id, true, { id });
           break;
         }
         case 'prompt.update': {
+          validatePromptImages(cmd.blocks);
           const ok = sessions.updateQueued(cmd.sessionId, cmd.id, cmd.blocks);
           this.ack(ws, env.id, ok, ok ? undefined : 'queued message not found');
           break;
