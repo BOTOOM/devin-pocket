@@ -290,6 +290,71 @@ describe('devin-pocket server', () => {
     }
   });
 
+  it('cancels only the confirmed subagent’s pending permission and elicitation', async () => {
+    const { sessionId } = await h.sessions.create(process.cwd());
+    const childId = `${sessionId}-child`;
+    const siblingId = `${sessionId}-sibling`;
+    const reportChild = (
+      id: string,
+      state: Extract<SessionUpdate, { sessionUpdate: 'subagent_update' }>['state'],
+    ) =>
+      h.sessions.handleNotification({
+        sessionId,
+        update: { sessionUpdate: 'subagent_update', sessionId: id, state },
+      });
+    const childState = (id: string) =>
+      h.sessions
+        .openStates()
+        .find((s) => s.sessionId === sessionId)
+        ?.items.find((item) => item.kind === 'subagent' && item.child.sessionId === id);
+    const requestPermission = (id: string) =>
+      h.sessions.requestPermission(id, {
+        sessionId: id,
+        toolCall: { toolCallId: 'tool' },
+        options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow' }],
+      });
+
+    try {
+      reportChild(childId, { state: 'requires_action' });
+      reportChild(siblingId, { state: 'requires_action' });
+      const permission = requestPermission(childId);
+      const siblingPermission = requestPermission(siblingId);
+      const elicitation = h.sessions.requestElicitation({
+        sessionId: childId,
+        mode: 'form',
+        message: 'Confirm',
+        requestedSchema: { type: 'object', properties: {} },
+      });
+
+      reportChild(childId, { state: 'unknown' });
+      expect(childState(childId)).toMatchObject({
+        child: { permission: expect.any(Object), elicitation: expect.any(Object) },
+      });
+
+      reportChild(childId, { state: 'idle', stopReason: 'cancelled' });
+      expect(childState(childId)).toMatchObject({
+        child: { permission: undefined, elicitation: undefined },
+      });
+      expect(await permission).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(await elicitation).toEqual({ action: 'cancel' });
+
+      const sibling = childState(siblingId);
+      if (sibling?.kind !== 'subagent' || !sibling.child.permission)
+        throw new Error('missing sibling permission');
+      expect(
+        h.sessions.respondPermission(sibling.child.permission.requestId, {
+          kind: 'selected',
+          optionId: 'allow',
+        }),
+      ).toBe(true);
+      expect(await siblingPermission).toEqual({
+        outcome: { outcome: 'selected', optionId: 'allow' },
+      });
+    } finally {
+      h.sessions.close(sessionId);
+    }
+  });
+
   it('elicitation form → respond → agent gets the content', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');

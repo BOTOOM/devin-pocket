@@ -118,26 +118,18 @@ export class SessionManager {
         }
       } else if (s.phase === 'restarting' || s.phase === 'error' || s.phase === 'starting') {
         // the ACP connection is gone — pending permission RPCs would hang forever
-        this.cancelAllPermissions();
-        this.cancelAllElicitations();
+        this.cancelPendingRequests(() => true);
         this.subagentParents.clear();
       }
     });
   }
 
-  private cancelAllPermissions(): void {
+  private cancelPendingRequests(matches: (sessionId: string) => boolean): void {
     for (const [id, p] of this.permissions) {
-      this.permissions.delete(id);
-      p.resolve({ outcome: { outcome: 'cancelled' } });
-      this.emitEvent(p.sessionId, { type: 'permissionResolved', requestId: id });
+      if (matches(p.sessionId)) this.respondPermission(id, { kind: 'cancelled' });
     }
-  }
-
-  private cancelAllElicitations(): void {
     for (const [id, p] of this.elicitations) {
-      this.elicitations.delete(id);
-      p.resolve({ action: 'cancel' });
-      this.emitEvent(p.sessionId, { type: 'elicitationResolved', requestId: id });
+      if (matches(p.sessionId)) this.respondElicitation(id, { action: 'cancel' });
     }
   }
 
@@ -242,6 +234,13 @@ export class SessionManager {
         this.subagentParents.set(ev.sessionId, sid);
       }
       this.emitEvent(sid, ev);
+      if (
+        ev.type === 'subagent' &&
+        ev.activity?.state === 'idle' &&
+        ev.activity.stopReason === 'cancelled'
+      ) {
+        this.cancelPendingRequests((sessionId) => sessionId === ev.sessionId);
+      }
     }
     if (stat) {
       stat.events += events.length;
@@ -433,18 +432,7 @@ export class SessionManager {
 
   close(sessionId: string): void {
     // resolve pending permission requests so the agent's turn can unwind
-    for (const [id, p] of this.permissions) {
-      if (this.sessionRoute(p.sessionId).root !== sessionId) continue;
-      this.permissions.delete(id);
-      p.resolve({ outcome: { outcome: 'cancelled' } });
-      this.emitEvent(p.sessionId, { type: 'permissionResolved', requestId: id });
-    }
-    for (const [id, p] of this.elicitations) {
-      if (this.sessionRoute(p.sessionId).root !== sessionId) continue;
-      this.elicitations.delete(id);
-      p.resolve({ action: 'cancel' });
-      this.emitEvent(p.sessionId, { type: 'elicitationResolved', requestId: id });
-    }
+    this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
     this.sessions.delete(sessionId);
     this.echoExpect.delete(sessionId);
     this.sideActive.delete(sessionId);
