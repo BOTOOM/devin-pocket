@@ -116,6 +116,7 @@ export interface AgentInfo {
   /** agentCapabilities as reported by initialize (subset the UI cares about) */
   caps: {
     loadSession: boolean;
+    resumeSession: boolean;
     listSessions: boolean;
     deleteSessions: boolean;
     image: boolean;

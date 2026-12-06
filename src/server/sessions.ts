@@ -93,8 +93,11 @@ export class SessionManager {
   private active = new Set<string>();
   private interrupting = new Set<string>();
   private sideActive = new Set<string>();
-  /** sessionId → counters while a session/load replay is in flight */
-  private loadStats = new Map<string, { updates: number; events: number; pipelineMs: number }>();
+  private hydrated = new Set<string>();
+  private loadStats = new Map<
+    string,
+    { updates: number; events: number; pipelineMs: number; staged?: SessionState }
+  >();
   private closing = new Map<string, Promise<void>>();
   /** sessionId → in-flight open() so concurrent requests share one replay */
   private opening = new Map<string, Promise<SessionState>>();
@@ -174,6 +177,14 @@ export class SessionManager {
     const sid = n.sessionId;
     const stat = this.loadStats.get(sid);
     if (stat) stat.updates++;
+    if (stat?.staged) {
+      const events = normalizeUpdate(n.update);
+      stat.events += events.length;
+      const t0 = performance.now();
+      for (const ev of events) stat.staged = applyEvent(stat.staged, ev);
+      stat.pipelineMs += performance.now() - t0;
+      return;
+    }
     const channel = n.update._meta?.['cognition.ai/channel'] ?? n._meta?.['cognition.ai/channel'];
     const instant = n.update._meta?.['cognition.ai/instant'] === true;
     const isAside =
@@ -232,6 +243,11 @@ export class SessionManager {
   }
 
   handleTurnStats(sessionId: string, stat: TurnStat): void {
+    const load = this.loadStats.get(sessionId);
+    if (load?.staged) {
+      load.staged = applyEvent(load.staged, { type: 'turnStats', stat });
+      return;
+    }
     if (!this.sessions.has(sessionId)) return;
     this.emitEvent(sessionId, { type: 'turnStats', stat });
   }
@@ -328,6 +344,7 @@ export class SessionManager {
     cwd = validateCwd(cwd, this.workspaces);
     const res = await this.agent.newSession(cwd);
     const _s = this.ensure(res.sessionId, cwd);
+    this.hydrated.add(res.sessionId);
     this.agent.trackOpen(res.sessionId, cwd);
     if (res.modes) {
       this.emitEvent(res.sessionId, {
@@ -364,18 +381,45 @@ export class SessionManager {
     // a just-closed session may still have its session/close RPC in flight —
     // wait for it so it can't release the lock we're about to take.
     await this.closing.get(sessionId);
-    this.ensure(sessionId, cwd);
-    this.emitEvent(sessionId, { type: 'loading', loading: true });
-    const stat = { updates: 0, events: 0, pipelineMs: 0 };
-    this.loadStats.set(sessionId, stat);
+    const state = this.ensure(sessionId, cwd);
+    const warm = this.hydrated.has(sessionId);
+    const resume = warm && this.agent.agentInfo?.caps.resumeSession === true;
+    if (!warm) this.emitEvent(sessionId, { type: 'loading', loading: true });
+    const stat = {
+      updates: 0,
+      events: 0,
+      pipelineMs: 0,
+      staged: warm && !resume ? applyEvent(state, { type: 'loading', loading: true }) : undefined,
+    };
+    if (!resume) this.loadStats.set(sessionId, stat);
     const t0 = performance.now();
     try {
-      const res = await this.agent.loadSession(sessionId, cwd).catch((e) => {
+      const res = await (resume
+        ? this.agent.resumeSession(sessionId, cwd)
+        : this.agent.loadSession(sessionId, cwd)
+      ).catch((e) => {
         throw translateLockError(e, sessionId);
       });
-      this.agent.trackOpen(sessionId, cwd);
+      const current = this.sessions.get(sessionId);
+      if (!current) throw new Error('session closed during attach');
+      let attached = current;
+      if (stat.staged) {
+        const replay = applyEvent(stat.staged, { type: 'loading', loading: false });
+        attached = {
+          ...current,
+          items: replay.items,
+          plan: replay.plan,
+          turnStats: replay.turnStats,
+          commands: replay.commands,
+          configOptions: replay.configOptions,
+          currentMode: replay.currentMode,
+          title: replay.title,
+          usage: replay.usage,
+          seq: current.seq + 1,
+        };
+      }
       if (res.modes) {
-        this.emitEvent(sessionId, {
+        attached = applyEvent(attached, {
           type: 'modes',
           modes: res.modes.availableModes.map((m) => ({
             id: m.id,
@@ -386,18 +430,29 @@ export class SessionManager {
         });
       }
       if (res.configOptions) {
-        this.emitEvent(sessionId, { type: 'configOptions', options: res.configOptions });
+        attached = applyEvent(attached, { type: 'configOptions', options: res.configOptions });
       }
-      return this.sessions.get(sessionId)!;
+      this.sessions.set(sessionId, attached);
+      this.agent.trackOpen(sessionId, cwd);
+      this.hydrated.add(sessionId);
+      if (stat.staged && attached.title) this.syncTitle(sessionId, attached.title);
     } finally {
       this.loadStats.delete(sessionId);
-      this.log.info(
-        `session/load ${sessionId}: ${stat.updates} updates, ${stat.events} events, ` +
-          `pipeline ${Math.round(stat.pipelineMs)}ms, total ${Math.round(performance.now() - t0)}ms`,
-      );
-      this.emitEvent(sessionId, { type: 'loading', loading: false });
-      this.emit({ type: 'session.snapshot', state: this.sessions.get(sessionId)! });
+      if (!resume) {
+        this.log.info(
+          `session/load ${sessionId}: ${stat.updates} updates, ${stat.events} events, ` +
+            `pipeline ${Math.round(stat.pipelineMs)}ms, total ${Math.round(performance.now() - t0)}ms`,
+        );
+      }
+      if (!warm) {
+        this.emitEvent(sessionId, { type: 'loading', loading: false });
+        const current = this.sessions.get(sessionId);
+        if (current) this.emit({ type: 'session.snapshot', state: current });
+      }
     }
+    const attached = this.sessions.get(sessionId)!;
+    if (warm) this.emit({ type: 'session.snapshot', state: attached });
+    return attached;
   }
 
   close(sessionId: string): void {
@@ -415,6 +470,7 @@ export class SessionManager {
       this.emitEvent(sessionId, { type: 'elicitationResolved', requestId: id });
     }
     this.sessions.delete(sessionId);
+    this.hydrated.delete(sessionId);
     this.echoExpect.delete(sessionId);
     this.sideActive.delete(sessionId);
     this.agent.untrack(sessionId);
@@ -529,6 +585,7 @@ export class SessionManager {
     const s = this.sessions.get(sessionId);
     const item = s?.queue.find((p) => p.id === id);
     if (!s || !item) throw new Error('queued message not found');
+    if (this.opening.has(sessionId)) throw new Error('session is attaching');
     // Steering (CLI ≥3000.11.92): a mid-turn prompt joins the running turn —
     // no cancel, no lost progress. Fall back to cancel+resend on old agents.
     if (this.active.has(sessionId) && this.agent.agentInfo?.caps.midTurnPrompts) {
@@ -579,6 +636,7 @@ export class SessionManager {
     if (
       !s ||
       s.loading ||
+      this.opening.has(sessionId) ||
       this.active.has(sessionId) ||
       this.interrupting.has(sessionId) ||
       this.agent.status.phase !== 'ready'
@@ -758,13 +816,12 @@ export class SessionManager {
   async reopenAll(): Promise<void> {
     const tracked = this.openStates();
     for (const s of tracked) {
+      if (this.agent.status.phase !== 'ready') return;
+      if (!this.sessions.has(s.sessionId)) continue;
       try {
         await this.open(s.sessionId, s.cwd);
       } catch (e) {
-        this.emitEvent(s.sessionId, {
-          type: 'error',
-          message: `reopen failed: ${(e as Error).message}`,
-        });
+        this.log.warn(`reopen failed ${s.sessionId}: ${(e as Error).message}`);
       }
     }
   }
