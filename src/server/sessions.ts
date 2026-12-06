@@ -195,6 +195,7 @@ export class SessionManager {
   handleNotification(n: SessionNotification): void {
     const sid = n.sessionId;
     const { root, path } = this.sessionRoute(sid);
+    if (!this.sessions.has(root)) return;
     const stat = this.loadStats.get(root);
     if (stat) stat.updates++;
     const channel = n.update._meta?.['cognition.ai/channel'] ?? n._meta?.['cognition.ai/channel'];
@@ -232,7 +233,6 @@ export class SessionManager {
       }
     }
     const events = normalizeUpdate(n.update);
-    if (!path.length) this.ensure(sid);
     const t0 = stat ? performance.now() : 0;
     for (const ev of events) {
       if (ev.type === 'subagent') {

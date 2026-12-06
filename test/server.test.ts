@@ -259,6 +259,37 @@ describe('devin-pocket server', () => {
     }
   });
 
+  it('does not advertise a closed session after late ACP updates on reconnect', async () => {
+    const { sessionId } = await h.sessions.create(process.cwd());
+    h.sessions.close(sessionId);
+    h.sessions.handleNotification({
+      sessionId,
+      update: { sessionUpdate: 'subagent_update', sessionId: 'late-child', title: 'Late child' },
+    });
+    h.sessions.handleNotification({
+      sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Late reply' },
+      },
+    });
+
+    const c = wsClient(h.port);
+    try {
+      const hello = await c.waitFor((m) => m.type === 'hello');
+      if (hello.type !== 'hello') throw new Error('expected hello');
+      expect(hello.open.some((s) => s.sessionId === sessionId)).toBe(false);
+      expect(h.sessions.isSubagent('late-child')).toBe(false);
+
+      await h.sessions.open(sessionId, process.cwd());
+      const reopened = h.sessions.openStates().find((s) => s.sessionId === sessionId);
+      expect(reopened?.items[0]).toMatchObject({ kind: 'user' });
+      expect(reopened?.items.some((item) => item.kind === 'subagent')).toBe(false);
+    } finally {
+      c.ws.close();
+    }
+  });
+
   it('elicitation form → respond → agent gets the content', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');
