@@ -1,9 +1,8 @@
 import type { SessionConfigOption, SessionState } from '@shared/protocol';
 import { pickModelOptions } from '@shared/reducer';
 import { Check, ChevronDown } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ModelSheet } from '@/components/ModelSheet';
-import { UsageBar } from '@/components/UsageBar';
 import {
   Sheet,
   SheetContent,
@@ -25,7 +24,12 @@ const MODE_DESC: Record<string, string> = {
 
 export function StatusStrip({ state, sessionId }: { state?: SessionState; sessionId: string }) {
   const t = useT();
-  const [sheet, setSheet] = useState<'mode' | 'model' | 'reason' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'mode' | 'model' | 'reason' | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = (event: Event) => {
+    event.preventDefault();
+    if (sheet === null) triggerRef.current?.focus();
+  };
   if (!state) return null;
   const { model, reasoning, speed } = pickModelOptions(state);
   const modelValue = currentValue(model);
@@ -34,47 +38,87 @@ export function StatusStrip({ state, sessionId }: { state?: SessionState; sessio
   const speedValue = currentValue(speed);
   const modeName =
     state.modes.find((m) => m.id === state.currentMode)?.name ?? state.currentMode ?? '';
-  const controls = Number(state.modes.length > 0) + Number(!!model) + Number(!!reasonValue);
-  const columns =
-    controls === 3 ? 'grid-cols-[1fr_1.5fr_.8fr]' : controls === 2 ? 'grid-cols-2' : 'grid-cols-1';
+  const summary = [modeName, reasonValue, speedValue === 'fast' ? 'Fast' : '']
+    .filter(Boolean)
+    .join(' · ');
+  if (!state.modes.length && !model && !reasoning) return null;
 
   return (
-    <div className="pane-chat safe-x space-y-1.5 border-b px-4 py-2">
-      <div className={`grid max-w-xl min-w-0 items-center gap-1.5 ${columns}`}>
-        {state.modes.length > 0 && (
-          <Chip
-            chip="mode"
-            label={`${t('mode.title')}: ${modeName}`}
-            onClick={() => setSheet('mode')}
-            active={state.currentMode === 'bypass'}
-          >
-            {modeName || t('mode.title')}
-          </Chip>
-        )}
-        {model && (
-          <Chip
-            chip="model"
-            label={`${t('model.title')}: ${modelName ?? modelValue ?? ''}${speedValue === 'fast' ? ' · Fast' : ''}`}
-            onClick={() => setSheet('model')}
-          >
-            {modelName ?? modelValue ?? t('model.title')}
-            {speedValue === 'fast' && <span className="shrink-0 text-warning"> ⚡</span>}
-          </Chip>
-        )}
-        {reasoning && reasonValue && (
-          <Chip
-            chip="reasoning"
-            label={`${t('reasoning.title')}: ${reasonValue}`}
-            onClick={() => setSheet('reason')}
-          >
-            {reasonValue}
-          </Chip>
-        )}
-      </div>
-      {state.usage && <UsageBar state={state} />}
+    <div className="min-w-0 flex-1">
+      <button
+        type="button"
+        data-chip="settings"
+        ref={triggerRef}
+        aria-label={`${t('composer.settings')}: ${modelName ?? modelValue ?? ''} · ${summary}`}
+        aria-haspopup="dialog"
+        aria-expanded={sheet !== null}
+        onClick={() => setSheet('settings')}
+        className={`flex min-h-11 w-full min-w-0 items-center gap-1 rounded-lg px-1.5 text-left hover:bg-accent ${state.currentMode === 'bypass' ? 'text-warning' : ''}`}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-medium">
+            {modelName ?? modelValue ?? t('composer.settings')}
+          </span>
+          {summary && <span className="block truncate text-[10px] opacity-75">{summary}</span>}
+        </span>
+        <ChevronDown className="size-3 shrink-0 opacity-60" />
+      </button>
+
+      <Sheet open={sheet === 'settings'} onOpenChange={(o) => !o && setSheet(null)}>
+        <SheetContent
+          side="bottom"
+          className="safe-bottom max-h-[75dvh] overflow-y-auto"
+          onCloseAutoFocus={restoreFocus}
+        >
+          <SheetHeader>
+            <SheetTitle>{t('composer.settings')}</SheetTitle>
+            <SheetDescription className="sr-only">{summary}</SheetDescription>
+          </SheetHeader>
+          <div className="space-y-3 px-4 pb-4">
+            {state.modes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-xs text-muted-foreground">{t('mode.title')}</div>
+                <Chip
+                  chip="mode"
+                  label={`${t('mode.title')}: ${modeName}`}
+                  onClick={() => setSheet('mode')}
+                  active={state.currentMode === 'bypass'}
+                >
+                  {modeName || t('mode.title')}
+                </Chip>
+              </div>
+            )}
+            {model && (
+              <div className="space-y-1">
+                <div className="text-xs text-muted-foreground">{t('model.title')}</div>
+                <Chip
+                  chip="model"
+                  label={`${t('model.title')}: ${modelName ?? modelValue ?? ''}${speedValue === 'fast' ? ' · Fast' : ''}`}
+                  onClick={() => setSheet('model')}
+                >
+                  {modelName ?? modelValue ?? t('model.title')}
+                  {speedValue === 'fast' && <span className="shrink-0 text-warning"> ⚡</span>}
+                </Chip>
+              </div>
+            )}
+            {reasoning && reasonValue && (
+              <div className="space-y-1">
+                <div className="text-xs text-muted-foreground">{t('reasoning.title')}</div>
+                <Chip
+                  chip="reasoning"
+                  label={`${t('reasoning.title')}: ${reasonValue}`}
+                  onClick={() => setSheet('reason')}
+                >
+                  {reasonValue}
+                </Chip>
+              </div>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <Sheet open={sheet === 'mode'} onOpenChange={(o) => !o && setSheet(null)}>
-        <SheetContent side="bottom" className="safe-bottom">
+        <SheetContent side="bottom" className="safe-bottom" onCloseAutoFocus={restoreFocus}>
           <SheetHeader>
             <SheetTitle>{t('mode.title')}</SheetTitle>
             <SheetDescription className="sr-only">{t('mode.title')}</SheetDescription>
@@ -119,12 +163,13 @@ export function StatusStrip({ state, sessionId }: { state?: SessionState; sessio
           onOpenChange={(o) => !o && setSheet(null)}
           option={model}
           sessionId={sessionId}
+          onCloseAutoFocus={restoreFocus}
         />
       )}
 
       {reasoning && (
         <Sheet open={sheet === 'reason'} onOpenChange={(o) => !o && setSheet(null)}>
-          <SheetContent side="bottom" className="safe-bottom">
+          <SheetContent side="bottom" className="safe-bottom" onCloseAutoFocus={restoreFocus}>
             <SheetHeader>
               <SheetTitle>{t('reasoning.title')}</SheetTitle>
               <SheetDescription className="sr-only">{t('reasoning.title')}</SheetDescription>
@@ -177,7 +222,7 @@ function Chip({
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={`flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-full border px-2 text-xs font-medium ${
+      className={`flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-3 text-left text-sm font-medium ${
         active ? 'border-warning/60 bg-warning/15 text-warning' : 'bg-card'
       }`}
     >

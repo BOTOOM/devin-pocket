@@ -7,7 +7,9 @@ import './desktop-session-screens';
 import './session-folder-screens';
 import './session-switcher-screens';
 
-test('fake agent home → session → prompt → permission → tool and usage', async ({ page }) => {
+test('fake agent home → session → prompt → permission → tool and usage', async ({
+  page,
+}, testInfo) => {
   await page.goto('/#/');
   await expect(page.getByText('Devin Pocket')).toBeVisible();
   await startSession(page);
@@ -27,42 +29,65 @@ test('fake agent home → session → prompt → permission → tool and usage',
   await expect(page.getByText(/Edit src\/index\.ts|Read file|ls \.\/src/i).first()).toBeVisible({
     timeout: 20_000,
   });
+  // Plan and usage are below the transcript; mobile activity stays closed until requested.
+  await expect(page.getByRole('region', { name: /^(Plan)$/ })).toHaveCount(0);
+  await page.getByTestId('plan-trigger').click();
+  await expect(page.getByRole('dialog').getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: /Ocultar plan|Hide plan/i }).click();
+  await expect(page.getByTestId('plan-trigger')).toBeFocused();
+  await page.locator('[data-chip="usage"]').click();
+  await expect(page.getByRole('dialog')).toContainText(/Tokens de entrada|Input tokens/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-chip="usage"]')).toBeFocused();
+  await page.getByText('Done — ./src has 3 entries.', { exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('compact-mobile.png'), scale: 'css' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rail = page.getByTestId('plan-sidebar');
+  await expect(rail).toBeVisible();
+  const transcript = page.getByTestId('chat-transcript');
+  const height = (await transcript.boundingBox())?.height;
+  await rail.getByRole('button', { name: /Ocultar plan|Hide plan/i }).click();
+  await expect(rail).toHaveCount(0);
+  expect((await transcript.boundingBox())?.height).toBe(height);
+  await page.getByTestId('plan-trigger').click();
+  await expect(rail).toBeVisible();
+  await expect(rail.getByRole('listitem')).toHaveCount(2);
+  await expect(rail.getByRole('region', { name: /En cola|Queued/i })).toHaveCount(0);
+  await page.getByText('Done — ./src has 3 entries.', { exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('compact-desktop.png'), scale: 'css' });
 });
 
 test('compact controls stay on one row with long settings on a narrow phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto('/#/');
   await startSession(page);
+  await page.locator('[data-chip="settings"]').click();
   await page.locator('[data-chip="mode"]').click();
   await page.getByText('Bypass Permissions', { exact: true }).last().click();
-  await expect(page.locator('[data-chip="mode"]')).toContainText('Bypass Permissions');
-  const positions = await page.locator('[data-chip]').evaluateAll((buttons) =>
-    buttons
-      .filter((b) => ['mode', 'model', 'reasoning'].includes(b.getAttribute('data-chip') ?? ''))
-      .map((b) => {
-        const rect = b.getBoundingClientRect();
-        return { top: rect.top, right: rect.right };
-      }),
-  );
-  expect(positions).toHaveLength(3);
-  expect(new Set(positions.map((p) => p.top)).size).toBe(1);
-  expect(positions.every((p) => p.right <= 320)).toBe(true);
+  const settings = page.locator('[data-chip="settings"]');
+  await expect(settings).toContainText('Bypass Permissions');
+  await expect(settings).toBeFocused();
+  const dock = page.getByTestId('composer-dock');
+  await expect(dock.locator('[data-chip="settings"]')).toBeVisible();
+  const box = await settings.boundingBox();
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+  expect(box?.y).toBeGreaterThan((await page.locator('textarea').boundingBox())?.y ?? 0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await settings.click();
   await page.locator('[data-chip="model"]').click();
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-test('visible commands button opens palette without changing the draft', async ({ page }) => {
+test('composer actions open commands without changing the draft', async ({ page }) => {
   await page.goto('/#/');
   await startSession(page);
   const input = page.locator('textarea').first();
   await input.fill('Borrador');
-  const attach = page.getByRole('button', { name: /Adjuntar imagen|Attach image/i });
-  const cmdBtn = page.getByRole('button', { name: /Comandos|Commands/i });
-  // icon-only button on the same row as attach/mention
-  const [a, b] = await Promise.all([attach.boundingBox(), cmdBtn.boundingBox()]);
-  expect(Math.abs((a?.y ?? 0) - (b?.y ?? 0))).toBeLessThan(4);
-  await cmdBtn.click();
+  await page
+    .getByRole('button', { name: /Adjuntar y más acciones|Attach and more actions/i })
+    .click();
+  await page.getByRole('menuitem', { name: /Comandos|Commands/i }).click();
   await expect(page.getByRole('dialog').getByText('/plan', { exact: true })).toBeVisible();
   await expect(input).toHaveValue('Borrador');
   await page.getByRole('dialog').getByText('/plan', { exact: true }).click();
@@ -74,7 +99,11 @@ test('mention button loads files and picks one', async ({ page }) => {
   await page.getByText('Fix the flaky test').click();
   const input = page.locator('textarea').first();
   await expect(input).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('button', { name: /Mencionar archivo|Mention file/i }).click();
+  await page
+    .getByRole('button', { name: /Adjuntar y más acciones|Attach and more actions/i })
+    .click();
+  await page.getByRole('menuitem', { name: /Mencionar archivo|Mention file/i }).click();
+  await expect(input).toBeFocused();
   const row = page.getByRole('button', { name: /package\.json/ }).first();
   await page.keyboard.type('pack');
   await expect(row).toBeVisible({ timeout: 15_000 });
@@ -144,7 +173,8 @@ test('queued message edits in place keeping its position', async ({ page }) => {
     await expect(input).toHaveValue('');
     await input.fill('FIRST_QUEUED');
     await input.press('Enter');
-    await expect(queue.getByText('FIRST_QUEUED')).toBeVisible();
+    await expect(page.getByTestId('queue-trigger')).toContainText('(1)');
+    await expect(queue).toHaveCount(0);
     await expect.poll(() => !!releaseFirstAck).toBe(true);
 
     await input.fill('SECOND_QUEUED');
@@ -155,21 +185,31 @@ test('queued message edits in place keeping its position', async ({ page }) => {
     await input.press('Enter');
     await expect(input).toHaveValue('');
 
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByTestId('plan-sidebar')).toHaveCount(0);
+    await expect(page.getByTestId('composer-dock').getByTestId('queue-trigger')).toBeVisible();
+    await page.getByTestId('queue-trigger').click();
     const rows = queue.locator(':scope > div');
     const row = rows.filter({ hasText: 'SECOND_QUEUED' });
     await row.getByRole('button', { name: /Editar mensaje|Edit message/i }).click();
     const editing = page.getByText(/Editando mensaje en cola|Editing queued message/i);
     await expect(editing).toBeVisible();
     await expect(input).toHaveValue('SECOND_QUEUED');
+    await expect(input).toBeFocused();
+    await page.getByTestId('queue-trigger').click();
     await expect(row.getByText('SECOND_QUEUED')).toBeVisible();
     await expect(row.getByRole('button', { name: /Enviar ahora|Send now/i })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(input).toBeFocused();
     await input.fill('SECOND_EDITED');
     await page.getByRole('button', { name: /Guardar cambios|Save changes/i }).click();
     await expect(editing).toHaveCount(0);
+    await page.getByTestId('queue-trigger').click();
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText('FIRST_QUEUED');
     await expect(rows.nth(1)).toContainText('SECOND_EDITED');
   } finally {
+    await page.keyboard.press('Escape');
     // Stop does not drain queued prompts into the shared fake agent.
     if (await stop.isVisible()) {
       await stop.click();
@@ -265,6 +305,8 @@ test('queue can interrupt an active turn on mobile', async ({ page }) => {
   await page.locator('textarea').fill('QUEUE_RESULT_mobile');
   await page.keyboard.press('Enter');
   const queue = page.getByRole('region', { name: /En cola|Queued/i });
+  await expect(queue).toHaveCount(0);
+  await page.getByTestId('queue-trigger').click();
   await expect(queue.getByText('QUEUE_RESULT_mobile')).toBeVisible();
   await queue.getByRole('button', { name: /Enviar ahora|Send now/i }).click();
   await expect(page.getByText('Completed QUEUE_RESULT_mobile')).toBeVisible({ timeout: 15_000 });

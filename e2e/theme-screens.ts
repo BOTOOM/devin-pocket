@@ -79,6 +79,7 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.locator('.prose pre code')).toHaveText('const test = "<script>";');
     await page.locator('.prose pre code').scrollIntoViewIfNeeded();
     await shot('chat');
+    await page.locator('[data-chip="settings"]').click();
     await page.locator('[data-chip="model"]').click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await shot('model');

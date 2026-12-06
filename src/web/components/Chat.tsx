@@ -12,9 +12,8 @@ import { Composer } from '@/components/Composer';
 import { ElicitationSheet } from '@/components/ElicitationSheet';
 import { SessionList } from '@/components/Home';
 import { PermissionSheet } from '@/components/PermissionSheet';
-import { PlanPanel } from '@/components/PlanPanel';
+import { PlanControl, PlanPanel } from '@/components/PlanPanel';
 import { RenameDialog } from '@/components/RenameDialog';
-import { StatusStrip } from '@/components/StatusStrip';
 import { Transcript } from '@/components/Transcript';
 import { Button } from '@/components/ui/button';
 import {
@@ -54,6 +53,12 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
   const [renameOpen, setRenameOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const desktop = useDesktop();
+  const [desktopPlanOpen, setDesktopPlanOpen] = useState(true);
+  const [mobilePlanOpen, setMobilePlanOpen] = useState(false);
+  const planTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (desktop) setMobilePlanOpen(false);
+  }, [desktop]);
   const canForceClose = useStore((s) => s.agentInfo?.caps.forceClose === true);
   const [delOpen, setDelOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState(false);
@@ -99,252 +104,312 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="pane-chat safe-top safe-x flex items-center gap-1 border-b px-4 py-2">
-        {/* Desktop keeps the session sidebar on screen; phones open it as a panel. */}
-        {!desktop && (
-          <Button
-            variant="ghost"
-            size="icon"
-            data-testid="session-panel-trigger"
-            aria-label={t('nav.openPanel')}
-            aria-haspopup="dialog"
-            onClick={() => setPanelOpen(true)}
-          >
-            <Menu className="size-5" />
-          </Button>
-        )}
-        <div className="min-w-0 flex-1 px-2 py-1">
-          <div className="truncate font-semibold">{title}</div>
-          <div
-            data-testid="session-folder"
-            title={cwd}
-            className="truncate text-xs text-muted-foreground"
-          >
-            {baseName(cwd) || cwd}
-          </div>
-        </div>
-        {btwOk && (
-          <Button
-            variant={asideOpen ? 'secondary' : 'ghost'}
-            size="icon"
-            aria-label={t('aside.title')}
-            onClick={() => setAsideOpen((v) => !v)}
-          >
-            <MessageCircleQuestion className="size-5" />
-          </Button>
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="menu">
-              <MoreVertical className="size-5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setRenameOpen(true)}>
-              {t('common.rename')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(sessionId).catch(() => {})}
-            >
-              {t('session.copyId')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                send({ type: 'session.close', sessionId }).catch(() => {});
-                navigate('home');
-              }}
-            >
-              {t('chat.closeSession')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => window.open('/api/report', '_blank')}>
-              {t('chat.shareReport')}
-            </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={() => setDelOpen(true)}>
-              {t('chat.deleteSession')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </header>
-
-      <StatusStrip state={state} sessionId={sessionId} />
-
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="pane-chat flex min-h-full flex-col">
-          {summary?.locked && !state ? (
-            <div
-              data-testid="session-locked"
-              className="flex flex-col items-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground"
-            >
-              <Lock className="size-6" />
-              <p className="max-w-xs">{t('chat.lockedBody')}</p>
-              {canForceClose && (
-                <Button
-                  variant="outline"
-                  className="gap-2"
-                  onClick={async () => {
-                    try {
-                      await send({ type: 'session.forceClose', sessionId });
-                      void import('sonner').then(({ toast }) =>
-                        toast.success(t('home.unlockDone')),
-                      );
-                    } catch (e) {
-                      void import('sonner').then(({ toast }) => toast.error((e as Error).message));
-                    }
-                  }}
-                >
-                  <LockOpen className="size-4" />
-                  {t('home.unlock')}
-                </Button>
-              )}
-            </div>
-          ) : !state ? (
-            <div className="space-y-3 p-4">
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-16 w-full" />
-              ))}
-            </div>
-          ) : state.loading ? (
-            <div className="space-y-3 p-4">
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-16 w-full" />
-              ))}
-            </div>
-          ) : state.items.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-8 text-center">
-              <div className="text-sm font-medium text-muted-foreground">
-                {baseName(cwd) || cwd}
-                {state.currentMode ? ` · ${state.currentMode}` : ''}
-              </div>
-              <p className="text-sm text-muted-foreground">{t('chat.emptyHint')}</p>
-            </div>
-          ) : (
-            <Transcript key={sessionId} state={state} scroller={scrollRef} />
-          )}
-        </div>
-      </div>
-
-      {state && btwOk && asideOpen && (
-        <section
-          className="pane-chat safe-x max-h-[42dvh] space-y-2 overflow-y-auto border-t bg-card px-4 py-2"
-          aria-label={t('aside.title')}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold">{t('aside.title')}</span>
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="pane-chat safe-top safe-x flex items-center gap-1 border-b px-4 py-2">
+          {/* Desktop keeps the session sidebar on screen; phones open it as a panel. */}
+          {!desktop && (
             <Button
               variant="ghost"
               size="icon"
-              className="size-9"
-              aria-label={t('common.close')}
-              onClick={() => setAsideOpen(false)}
+              data-testid="session-panel-trigger"
+              aria-label={t('nav.openPanel')}
+              aria-haspopup="dialog"
+              onClick={() => setPanelOpen(true)}
             >
-              <X className="size-4" />
+              <Menu className="size-5" />
             </Button>
-          </div>
-          {state.aside && (
-            <div className="space-y-2 rounded-lg border bg-background p-2 text-sm">
-              <p className="break-words font-medium">{state.aside.question}</p>
-              {state.aside.answer && <Markdown text={state.aside.answer} />}
-              {state.aside.status === 'working' && (
-                <p className="flex items-center gap-2 text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  {t('aside.working')}
-                </p>
-              )}
-              {state.aside.error && <p className="text-destructive">{state.aside.error}</p>}
-              {state.aside.status === 'done' && !state.aside.answer && (
-                <p className="text-muted-foreground">{t('aside.empty')}</p>
-              )}
-            </div>
           )}
-          <div className="flex items-end gap-2">
-            <textarea
-              value={asideQuestion}
-              onChange={(e) => setAsideQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void askAside();
-                }
-              }}
-              aria-label={t('aside.placeholder')}
-              placeholder={t('aside.placeholder')}
-              rows={2}
-              className="min-w-0 flex-1 resize-none rounded-lg border bg-background px-3 py-2 text-sm"
-            />
-            <Button
-              size="sm"
-              className="min-h-11 shrink-0"
-              disabled={
-                agent.phase !== 'ready' ||
-                state.aside?.status === 'working' ||
-                !asideQuestion.trim()
-              }
-              onClick={() => void askAside()}
+          <div className="min-w-0 flex-1 px-2 py-1">
+            <div className="truncate font-semibold">{title}</div>
+            <div
+              data-testid="session-folder"
+              title={cwd}
+              className="truncate text-xs text-muted-foreground"
             >
-              {t('aside.ask')}
-            </Button>
+              {baseName(cwd) || cwd}
+            </div>
           </div>
-        </section>
-      )}
-
-      {state && state.plan.length > 0 && <PlanPanel plan={state.plan} />}
-
-      {summary?.locked && !state ? (
-        <div className="pane-chat safe-bottom border-t bg-muted px-4 py-3 text-center text-sm text-muted-foreground">
-          {t('chat.locked')}
-        </div>
-      ) : (
-        <Composer sessionId={sessionId} state={state} agentReady={agent.phase === 'ready'} />
-      )}
-
-      {state?.permission && <PermissionSheet request={state.permission} sessionId={sessionId} />}
-      {state?.elicitation && <ElicitationSheet request={state.elicitation} sessionId={sessionId} />}
-
-      {!desktop && (
-        <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
-          <SheetContent
-            side="left"
-            data-testid="session-panel"
-            showCloseButton={false}
-            className="w-[88vw] max-w-sm gap-0 p-0"
-          >
-            <SheetTitle className="sr-only">{t('home.sessions')}</SheetTitle>
-            <SheetDescription className="sr-only">{t('nav.openPanel')}</SheetDescription>
-            <SessionList currentSessionId={sessionId} onPick={() => setPanelOpen(false)} />
-          </SheetContent>
-        </Sheet>
-      )}
-      <RenameDialog
-        sessionId={sessionId}
-        current={state?.title ?? summary?.title}
-        open={renameOpen}
-        onOpenChange={setRenameOpen}
-      />
-      <Dialog open={delOpen} onOpenChange={setDelOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{t('home.delete.title')}</DialogTitle>
-            <DialogDescription>{t('home.delete.body')}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDelOpen(false)}>
-              {t('common.cancel')}
-            </Button>
+          {btwOk && (
             <Button
-              variant="destructive"
-              onClick={async () => {
-                await send({ type: 'session.delete', sessionId, cwd })
-                  .then(() => clearDraft(sessionId))
-                  .catch(() => {});
-                navigate('home');
+              variant={asideOpen ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-label={t('aside.title')}
+              onClick={() => setAsideOpen((v) => !v)}
+            >
+              <MessageCircleQuestion className="size-5" />
+            </Button>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="menu">
+                <MoreVertical className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setRenameOpen(true)}>
+                {t('common.rename')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => navigator.clipboard.writeText(sessionId).catch(() => {})}
+              >
+                {t('session.copyId')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  send({ type: 'session.close', sessionId }).catch(() => {});
+                  navigate('home');
+                }}
+              >
+                {t('chat.closeSession')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => window.open('/api/report', '_blank')}>
+                {t('chat.shareReport')}
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={() => setDelOpen(true)}>
+                {t('chat.deleteSession')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </header>
+
+        <div
+          ref={scrollRef}
+          data-testid="chat-transcript"
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          <div className="pane-chat flex min-h-full flex-col">
+            {summary?.locked && !state ? (
+              <div
+                data-testid="session-locked"
+                className="flex flex-col items-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground"
+              >
+                <Lock className="size-6" />
+                <p className="max-w-xs">{t('chat.lockedBody')}</p>
+                {canForceClose && (
+                  <Button
+                    variant="outline"
+                    className="gap-2"
+                    onClick={async () => {
+                      try {
+                        await send({ type: 'session.forceClose', sessionId });
+                        void import('sonner').then(({ toast }) =>
+                          toast.success(t('home.unlockDone')),
+                        );
+                      } catch (e) {
+                        void import('sonner').then(({ toast }) =>
+                          toast.error((e as Error).message),
+                        );
+                      }
+                    }}
+                  >
+                    <LockOpen className="size-4" />
+                    {t('home.unlock')}
+                  </Button>
+                )}
+              </div>
+            ) : !state ? (
+              <div className="space-y-3 p-4">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-16 w-full" />
+                ))}
+              </div>
+            ) : state.loading ? (
+              <div className="space-y-3 p-4">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-16 w-full" />
+                ))}
+              </div>
+            ) : state.items.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-8 text-center">
+                <div className="text-sm font-medium text-muted-foreground">
+                  {baseName(cwd) || cwd}
+                  {state.currentMode ? ` · ${state.currentMode}` : ''}
+                </div>
+                <p className="text-sm text-muted-foreground">{t('chat.emptyHint')}</p>
+              </div>
+            ) : (
+              <Transcript key={sessionId} state={state} scroller={scrollRef} />
+            )}
+          </div>
+        </div>
+
+        {state && btwOk && asideOpen && (
+          <section
+            className="pane-chat safe-x max-h-[42dvh] space-y-2 overflow-y-auto border-t bg-card px-4 py-2"
+            aria-label={t('aside.title')}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold">{t('aside.title')}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-9"
+                aria-label={t('common.close')}
+                onClick={() => setAsideOpen(false)}
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
+            {state.aside && (
+              <div className="space-y-2 rounded-lg border bg-background p-2 text-sm">
+                <p className="break-words font-medium">{state.aside.question}</p>
+                {state.aside.answer && <Markdown text={state.aside.answer} />}
+                {state.aside.status === 'working' && (
+                  <p className="flex items-center gap-2 text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    {t('aside.working')}
+                  </p>
+                )}
+                {state.aside.error && <p className="text-destructive">{state.aside.error}</p>}
+                {state.aside.status === 'done' && !state.aside.answer && (
+                  <p className="text-muted-foreground">{t('aside.empty')}</p>
+                )}
+              </div>
+            )}
+            <div className="flex items-end gap-2">
+              <textarea
+                value={asideQuestion}
+                onChange={(e) => setAsideQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void askAside();
+                  }
+                }}
+                aria-label={t('aside.placeholder')}
+                placeholder={t('aside.placeholder')}
+                rows={2}
+                className="min-w-0 flex-1 resize-none rounded-lg border bg-background px-3 py-2 text-sm"
+              />
+              <Button
+                size="sm"
+                className="min-h-11 shrink-0"
+                disabled={
+                  agent.phase !== 'ready' ||
+                  state.aside?.status === 'working' ||
+                  !asideQuestion.trim()
+                }
+                onClick={() => void askAside()}
+              >
+                {t('aside.ask')}
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {summary?.locked && !state ? (
+          <div className="pane-chat safe-bottom border-t bg-muted px-4 py-3 text-center text-sm text-muted-foreground">
+            {t('chat.locked')}
+          </div>
+        ) : (
+          <Composer
+            sessionId={sessionId}
+            state={state}
+            agentReady={agent.phase === 'ready'}
+            planControl={
+              state && state.plan.length > 0 ? (
+                <PlanControl
+                  plan={state.plan}
+                  buttonRef={planTriggerRef}
+                  open={desktop ? desktopPlanOpen : mobilePlanOpen}
+                  onClick={() =>
+                    desktop ? setDesktopPlanOpen((v) => !v) : setMobilePlanOpen(true)
+                  }
+                />
+              ) : undefined
+            }
+          />
+        )}
+
+        {!desktop && state && state.plan.length > 0 && (
+          <Sheet open={mobilePlanOpen} onOpenChange={setMobilePlanOpen}>
+            <SheetContent
+              side="bottom"
+              showCloseButton={false}
+              className="safe-bottom max-h-[70dvh] gap-0 p-0"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                planTriggerRef.current?.focus();
               }}
             >
-              {t('common.delete')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+              <SheetTitle className="sr-only">{t('plan.label')}</SheetTitle>
+              <SheetDescription className="sr-only">
+                {t('plan.title', {
+                  done: state.plan.filter((e) => e.status === 'completed').length,
+                  total: state.plan.length,
+                })}
+              </SheetDescription>
+              <PlanPanel plan={state.plan} onClose={() => setMobilePlanOpen(false)} />
+            </SheetContent>
+          </Sheet>
+        )}
+
+        {state?.permission && <PermissionSheet request={state.permission} sessionId={sessionId} />}
+        {state?.elicitation && (
+          <ElicitationSheet request={state.elicitation} sessionId={sessionId} />
+        )}
+
+        {!desktop && (
+          <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
+            <SheetContent
+              side="left"
+              data-testid="session-panel"
+              showCloseButton={false}
+              className="w-[88vw] max-w-sm gap-0 p-0"
+            >
+              <SheetTitle className="sr-only">{t('home.sessions')}</SheetTitle>
+              <SheetDescription className="sr-only">{t('nav.openPanel')}</SheetDescription>
+              <SessionList currentSessionId={sessionId} onPick={() => setPanelOpen(false)} />
+            </SheetContent>
+          </Sheet>
+        )}
+        <RenameDialog
+          sessionId={sessionId}
+          current={state?.title ?? summary?.title}
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+        />
+        <Dialog open={delOpen} onOpenChange={setDelOpen}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{t('home.delete.title')}</DialogTitle>
+              <DialogDescription>{t('home.delete.body')}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDelOpen(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={async () => {
+                  await send({ type: 'session.delete', sessionId, cwd })
+                    .then(() => clearDraft(sessionId))
+                    .catch(() => {});
+                  navigate('home');
+                }}
+              >
+                {t('common.delete')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+      {desktop && desktopPlanOpen && state && state.plan.length > 0 && (
+        <aside
+          data-testid="plan-sidebar"
+          aria-label={t('plan.label')}
+          className="flex w-64 shrink-0 flex-col border-l bg-card"
+        >
+          <PlanPanel
+            plan={state.plan}
+            onClose={() => {
+              setDesktopPlanOpen(false);
+              planTriggerRef.current?.focus();
+            }}
+          />
+        </aside>
+      )}
     </div>
   );
 }

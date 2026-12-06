@@ -7,17 +7,32 @@ import {
   File as FileIcon,
   Folder,
   Image as ImageIcon,
+  ListOrdered,
   Pencil,
+  Plus,
   Send,
   Square,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { DictationButton, DictationStatus } from '@/components/Dictation';
-import { currentValue, selectOptions } from '@/components/StatusStrip';
+import { currentValue, StatusStrip, selectOptions } from '@/components/StatusStrip';
+import { UsageBar } from '@/components/UsageBar';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { useT } from '@/i18n';
 import { insertAtCaret } from '@/lib/dictation/helpers';
@@ -35,10 +50,12 @@ export function Composer({
   sessionId,
   state,
   agentReady,
+  planControl,
 }: {
   sessionId: string;
   state?: SessionState;
   agentReady: boolean;
+  planControl?: ReactNode;
 }) {
   const t = useT();
   const enterToSend = useStore((s) => s.prefs.enterToSend);
@@ -55,9 +72,11 @@ export function Composer({
   const [fsLoading, setFsLoading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(true);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const queueTriggerRef = useRef<HTMLButtonElement>(null);
+  const actionAfterClose = useRef<'mention' | 'command' | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fsSeq = useRef(0);
@@ -249,131 +268,162 @@ export function Composer({
   }, [text]);
 
   return (
-    <div className="pane-chat safe-x safe-bottom relative border-t bg-background px-3 pb-2 pt-2">
-      {(state?.queue.length ?? 0) > 0 && (
-        <Collapsible open={queueOpen} onOpenChange={setQueueOpen} className="mb-2">
-          <CollapsibleTrigger className="flex min-h-10 w-full items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent/60">
-            {t('composer.queue', { count: state?.queue.length ?? 0 })}
-            <ChevronDown
-              className={`size-4 transition-transform ${queueOpen ? 'rotate-180' : ''}`}
-            />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-1">
-            <section
-              className="max-h-[28dvh] space-y-1 overflow-y-auto"
-              aria-label={t('composer.queue', { count: state?.queue.length ?? 0 })}
+    <div
+      data-testid="composer-dock"
+      className="pane-chat safe-x relative shrink-0 bg-background px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2"
+    >
+      {(planControl || (state?.queue.length ?? 0) > 0) && (
+        <div className="flex min-h-11 items-center gap-2 text-xs text-muted-foreground">
+          {planControl}
+          {(state?.queue.length ?? 0) > 0 && (
+            <button
+              type="button"
+              data-testid="queue-trigger"
+              ref={queueTriggerRef}
+              aria-haspopup="dialog"
+              aria-expanded={queueOpen}
+              onClick={() => setQueueOpen(true)}
+              className="flex min-h-11 items-center gap-1.5 rounded-md px-2 hover:bg-accent"
             >
-              {state?.queue.map((item) => {
-                const queuedText = item.blocks
-                  .filter((b) => b.type === 'text')
-                  .map((b) => b.text)
-                  .join(' ');
-                const imgCount = item.blocks.filter((b) => b.type === 'image').length;
-                const fileCount = item.blocks.filter(
-                  (b) => b.type !== 'text' && b.type !== 'image',
-                ).length;
-                const attachments = imgCount + fileCount;
-                return (
-                  <div
-                    key={item.id}
-                    className={`flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1 ${
-                      item.id === editingId ? 'border-primary bg-primary/5' : 'bg-muted/40'
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1 truncate text-sm" title={queuedText}>
-                      {queuedText || t('composer.attachments', { count: attachments })}
-                    </span>
-                    {imgCount > 0 && (
-                      <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
-                        <ImageIcon className="size-3.5" />
-                        {imgCount}
-                      </span>
-                    )}
-                    {fileCount > 0 && (
-                      <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
-                        <FileIcon className="size-3.5" />
-                        {fileCount}
-                      </span>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-10 shrink-0"
-                      aria-label={t('composer.sendNow')}
-                      title={t('composer.sendNow')}
-                      disabled={!agentReady || item.id === editingId}
-                      onClick={() =>
-                        send({ type: 'prompt.sendNow', sessionId, id: item.id }).catch(
-                          (e) =>
-                            void import('sonner').then(({ toast }) =>
-                              toast.error((e as Error).message),
-                            ),
-                        )
-                      }
-                    >
-                      <Send className="size-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-10 shrink-0"
-                      aria-label={t('composer.editQueued')}
-                      disabled={
-                        isSubmitting ||
-                        editingId != null ||
-                        !!text.trim() ||
-                        images.length > 0 ||
-                        mentions.length > 0
-                      }
-                      onClick={() => {
-                        // Edit in place: keep the item queued; prompt.update preserves its position.
-                        dictation.cancel();
-                        setEditingId(item.id);
-                        setText(
-                          item.blocks
-                            .filter((b) => b.type === 'text')
-                            .map((b) => b.text)
-                            .join('\n'),
-                        );
-                        setImages(
-                          item.blocks
-                            .filter((b) => b.type === 'image')
-                            .map((b) => ({ data: b.data, mimeType: b.mimeType, name: 'image' })),
-                        );
-                        setMentions(
-                          item.blocks
-                            .filter((b) => b.type === 'resource_link')
-                            .map((b) => ({ name: b.name ?? b.uri, uri: b.uri })),
-                        );
-                        taRef.current?.focus();
-                      }}
-                    >
-                      <Pencil className="size-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-10 shrink-0"
-                      aria-label={t('composer.removeQueued')}
-                      onClick={() => {
-                        if (item.id === editingId) cancelEdit();
-                        send({ type: 'prompt.remove', sessionId, id: item.id }).catch(
-                          (e) =>
-                            void import('sonner').then(({ toast }) =>
-                              toast.error((e as Error).message),
-                            ),
-                        );
-                      }}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                );
-              })}
-            </section>
-          </CollapsibleContent>
-        </Collapsible>
+              <ListOrdered className="size-4" />
+              {t('composer.queue', { count: state?.queue.length ?? 0 })}
+              <ChevronDown className="size-3" />
+            </button>
+          )}
+        </div>
       )}
+      <Sheet open={queueOpen} onOpenChange={setQueueOpen}>
+        <SheetContent
+          side="bottom"
+          className="safe-bottom max-h-[70dvh] overflow-y-auto"
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (editingId) taRef.current?.focus();
+            else (queueTriggerRef.current ?? taRef.current)?.focus();
+          }}
+        >
+          <SheetHeader>
+            <SheetTitle>{t('composer.queue', { count: state?.queue.length ?? 0 })}</SheetTitle>
+            <SheetDescription className="sr-only">{t('composer.queued')}</SheetDescription>
+          </SheetHeader>
+          <section
+            className="space-y-2 px-4 pb-4"
+            aria-label={t('composer.queue', { count: state?.queue.length ?? 0 })}
+          >
+            {state?.queue.map((item) => {
+              const queuedText = item.blocks
+                .filter((b) => b.type === 'text')
+                .map((b) => b.text)
+                .join(' ');
+              const imgCount = item.blocks.filter((b) => b.type === 'image').length;
+              const fileCount = item.blocks.filter(
+                (b) => b.type !== 'text' && b.type !== 'image',
+              ).length;
+              const attachments = imgCount + fileCount;
+              return (
+                <div
+                  key={item.id}
+                  className={`flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1 ${
+                    item.id === editingId ? 'border-primary bg-primary/5' : 'bg-muted/40'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 break-words text-sm" title={queuedText}>
+                    {queuedText || t('composer.attachments', { count: attachments })}
+                  </span>
+                  {imgCount > 0 && (
+                    <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
+                      <ImageIcon className="size-3.5" />
+                      {imgCount}
+                    </span>
+                  )}
+                  {fileCount > 0 && (
+                    <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
+                      <FileIcon className="size-3.5" />
+                      {fileCount}
+                    </span>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0"
+                    aria-label={t('composer.sendNow')}
+                    title={t('composer.sendNow')}
+                    disabled={!agentReady || item.id === editingId}
+                    onClick={() => {
+                      setQueueOpen(false);
+                      send({ type: 'prompt.sendNow', sessionId, id: item.id }).catch(
+                        (e) =>
+                          void import('sonner').then(({ toast }) =>
+                            toast.error((e as Error).message),
+                          ),
+                      );
+                    }}
+                  >
+                    <Send className="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0"
+                    aria-label={t('composer.editQueued')}
+                    disabled={
+                      isSubmitting ||
+                      editingId != null ||
+                      !!text.trim() ||
+                      images.length > 0 ||
+                      mentions.length > 0
+                    }
+                    onClick={() => {
+                      // Edit in place: keep the item queued; prompt.update preserves its position.
+                      dictation.cancel();
+                      setEditingId(item.id);
+                      setText(
+                        item.blocks
+                          .filter((b) => b.type === 'text')
+                          .map((b) => b.text)
+                          .join('\n'),
+                      );
+                      setImages(
+                        item.blocks
+                          .filter((b) => b.type === 'image')
+                          .map((b) => ({ data: b.data, mimeType: b.mimeType, name: 'image' })),
+                      );
+                      setMentions(
+                        item.blocks
+                          .filter((b) => b.type === 'resource_link')
+                          .map((b) => ({ name: b.name ?? b.uri, uri: b.uri })),
+                      );
+                      setQueueOpen(false);
+                    }}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0"
+                    aria-label={t('composer.removeQueued')}
+                    onClick={() => {
+                      if (item.id === editingId) cancelEdit();
+                      send({ type: 'prompt.remove', sessionId, id: item.id }).catch(
+                        (e) =>
+                          void import('sonner').then(({ toast }) =>
+                            toast.error((e as Error).message),
+                          ),
+                      );
+                    }}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              );
+            })}
+            {(state?.queue.length ?? 0) === 0 && (
+              <p className="text-sm text-muted-foreground">{t('composer.queueEmpty')}</p>
+            )}
+          </section>
+        </SheetContent>
+      </Sheet>
       {mentionOpen && (
         <div className="absolute inset-x-3 bottom-full mb-1 max-h-[40dvh] overflow-y-auto rounded-xl border bg-popover shadow-lg">
           {fsResults.length === 0 ? (
@@ -466,102 +516,125 @@ export function Composer({
       />
       <div className="min-w-0 rounded-xl border border-input bg-card shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
         <DictationStatus dictation={dictation} />
-        <Textarea
-          ref={taRef}
-          value={text}
-          onChange={(e) => onTextChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !mentionOpen && enterToSend) {
-              e.preventDefault();
-              submit();
+        <div className="flex min-w-0 items-end gap-1 pr-1">
+          <Textarea
+            ref={taRef}
+            value={text}
+            onChange={(e) => onTextChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !mentionOpen && enterToSend) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder={agentReady ? t('composer.placeholder') : t('chat.agentNotReady')}
+            disabled={!agentReady}
+            rows={1}
+            className={`max-h-36 min-h-11 w-full min-w-0 flex-1 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent ${
+              overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
+            }`}
+          />
+          <Button
+            size="icon"
+            className="mb-1 size-11 shrink-0 rounded-full"
+            aria-label={
+              editingId
+                ? t('composer.saveEdit')
+                : text.trim().startsWith('/btw ') && btwOk
+                  ? t('aside.ask')
+                  : working
+                    ? t('composer.queued')
+                    : t('composer.send')
             }
-          }}
-          placeholder={agentReady ? t('composer.placeholder') : t('chat.agentNotReady')}
-          disabled={!agentReady}
-          rows={1}
-          className={`max-h-36 min-h-11 w-full min-w-0 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent ${
-            overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
-          }`}
-        />
-        <div className="flex items-center justify-between gap-2 p-1">
-          <div className="flex min-w-0 flex-wrap items-center">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={t('composer.attach')}
-              disabled={modelImages === false}
-              title={modelImages === false ? t('composer.noImages') : undefined}
-              onClick={() => fileRef.current?.click()}
-            >
-              <ImageIcon className="size-5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={t('composer.mention')}
-              onClick={() => {
-                setText((v) => `${v}@`);
-                setMentionOpen(true);
-                setMentionQ('');
-                fetchMention('');
-                taRef.current?.focus();
+            disabled={
+              !agentReady ||
+              isSubmitting ||
+              (!text.trim() && images.length === 0 && mentions.length === 0)
+            }
+            aria-busy={isSubmitting}
+            onClick={submit}
+          >
+            {editingId ? <Check className="size-5" /> : <Send className="size-5" />}
+          </Button>
+        </div>
+        <div className="flex min-w-0 items-center gap-0.5 p-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0"
+                aria-label={t('composer.actions')}
+              >
+                <Plus className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              side="top"
+              onCloseAutoFocus={(e) => {
+                const action = actionAfterClose.current;
+                actionAfterClose.current = null;
+                if (action) {
+                  e.preventDefault();
+                  if (action === 'mention') taRef.current?.focus();
+                }
               }}
             >
-              <AtSign className="size-5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={t('cmd.title')}
-              onClick={() => setCmdOpen(true)}
-            >
-              <span
-                aria-hidden="true"
-                className="flex size-6 items-center justify-center rounded-md border text-sm font-semibold"
+              <DropdownMenuItem
+                className="min-h-11"
+                disabled={modelImages === false}
+                title={modelImages === false ? t('composer.noImages') : undefined}
+                onSelect={() => fileRef.current?.click()}
               >
-                /
-              </span>
-            </Button>
-            <DictationButton dictation={dictation} disabled={!agentReady} />
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {working && (
-              <Button
-                variant="destructive"
-                size="icon"
-                className="size-10 shrink-0 rounded-full"
-                aria-label={t('composer.stop')}
-                onClick={() => send({ type: 'cancel', sessionId }).catch(() => {})}
+                <ImageIcon className="size-5" />
+                {t('composer.attach')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-11"
+                onSelect={() => {
+                  actionAfterClose.current = 'mention';
+                  setText((v) => `${v}@`);
+                  setMentionOpen(true);
+                  setMentionQ('');
+                  fetchMention('');
+                  taRef.current?.focus();
+                }}
               >
-                <Square className="size-4 fill-current" />
-              </Button>
-            )}
+                <AtSign className="size-5" />
+                {t('composer.mention')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-11"
+                onSelect={() => {
+                  actionAfterClose.current = 'command';
+                  setCmdOpen(true);
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-6 items-center justify-center rounded-md border text-sm font-semibold"
+                >
+                  /
+                </span>
+                {t('cmd.title')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DictationButton dictation={dictation} disabled={!agentReady} />
+          <StatusStrip state={state} sessionId={sessionId} />
+          {state?.usage && <UsageBar state={state} />}
+          {working && (
             <Button
+              variant="destructive"
               size="icon"
-              className="size-10 shrink-0 rounded-full"
-              aria-label={
-                editingId
-                  ? t('composer.saveEdit')
-                  : text.trim().startsWith('/btw ') && btwOk
-                    ? t('aside.ask')
-                    : working
-                      ? t('composer.queued')
-                      : t('composer.send')
-              }
-              disabled={
-                !agentReady ||
-                isSubmitting ||
-                (!text.trim() && images.length === 0 && mentions.length === 0)
-              }
-              aria-busy={isSubmitting}
-              onClick={submit}
+              className="size-11 shrink-0 rounded-full"
+              aria-label={t('composer.stop')}
+              onClick={() => send({ type: 'cancel', sessionId }).catch(() => {})}
             >
-              {editingId ? <Check className="size-5" /> : <Send className="size-5" />}
+              <Square className="size-4 fill-current" />
             </Button>
-          </div>
+          )}
         </div>
       </div>
 
