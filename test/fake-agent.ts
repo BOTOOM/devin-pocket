@@ -6,6 +6,7 @@
  * Otherwise: session/new|list|load reject with "not authenticated" until
  * authenticate() is called.
  */
+import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import {
   type Agent,
@@ -825,6 +826,16 @@ const agent: Agent = {
   async prompt(params) {
     if (!authenticated) throw NOT_AUTHENTICATED();
     const ptext = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    if (ptext === 'REPORT_IMAGE') {
+      const image = params.prompt.find((block) => block.type === 'image');
+      if (!image) throw new Error('Missing image block');
+      const digest = createHash('sha256').update(image.data, 'base64').digest('hex');
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: text(`Received ${image.mimeType} ${digest}`),
+      });
+      return { stopReason: 'end_turn' };
+    }
     if (ptext.startsWith('/btw ')) {
       // real agent: /btw only works on a declared side chain; without the
       // `cognition.ai/chain` prompt meta it answers with a refusal.
