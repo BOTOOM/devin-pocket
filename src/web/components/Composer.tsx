@@ -13,17 +13,26 @@ import {
   File as FileIcon,
   Folder,
   Image as ImageIcon,
+  ListOrdered,
   Pencil,
+  Plus,
   Send,
   Square,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { DictationButton, DictationStatus } from '@/components/Dictation';
-import { currentValue, selectOptions } from '@/components/StatusStrip';
+import { currentValue, StatusStrip, selectOptions } from '@/components/StatusStrip';
+import { UsageBar } from '@/components/UsageBar';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
 import { useT } from '@/i18n';
 import { insertAtCaret } from '@/lib/dictation/helpers';
@@ -40,10 +49,12 @@ export function Composer({
   sessionId,
   state,
   agentReady,
+  planControl,
 }: {
   sessionId: string;
   state?: SessionState;
   agentReady: boolean;
+  planControl?: ReactNode;
 }) {
   const t = useT();
   const enterToSend = useStore((s) => s.prefs.enterToSend);
@@ -61,9 +72,11 @@ export function Composer({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReadingImages, setIsReadingImages] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(true);
+  const [queueOpen, setQueueOpen] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const queueTriggerRef = useRef<HTMLButtonElement>(null);
+  const actionAfterClose = useRef<'mention' | 'command' | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fsSeq = useRef(0);
@@ -101,6 +114,11 @@ export function Composer({
   const modelImages = modelOpt
     ? selectOptions(modelOpt).find((o) => o.value === currentValue(modelOpt))?.supportsImages
     : undefined;
+  const queueCount = state?.queue.length ?? 0;
+
+  useEffect(() => {
+    if (queueCount === 0) setQueueOpen(false);
+  }, [queueCount]);
 
   // Debounced /api/fs lookup; fsSeq discards out-of-order responses.
   const fetchMention = useCallback(
@@ -281,31 +299,72 @@ export function Composer({
     if (!editingId) saveDraft(sessionId, { text, images, mentions });
   }, [sessionId, text, images, mentions, editingId]);
 
-  // Auto-grow up to ~6 lines; scrollbar only once overflowing.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: recalc only when text changes
+  // Auto-grow on text or available-width changes; scroll only beyond ~6 lines.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text is a resize trigger
   useEffect(() => {
     const el = taRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    const max = 6 * 24;
-    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
-    setOverflow(el.scrollHeight > max);
+    const resize = () => {
+      el.style.height = 'auto';
+      const max = 6 * 24;
+      const height = el.scrollHeight;
+      el.style.height = `${Math.min(height, max)}px`;
+      setOverflow(height > max);
+    };
+    let width = el.clientWidth;
+    resize();
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el.clientWidth;
+      if (nextWidth === width) return;
+      width = nextWidth;
+      resize();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text]);
 
   return (
-    <div className="pane-chat safe-x safe-bottom relative border-t bg-background px-3 pb-2 pt-2">
-      {(state?.queue.length ?? 0) > 0 && (
-        <Collapsible open={queueOpen} onOpenChange={setQueueOpen} className="mb-2">
-          <CollapsibleTrigger className="flex min-h-10 w-full items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent/60">
-            {t('composer.queue', { count: state?.queue.length ?? 0 })}
-            <ChevronDown
-              className={`size-4 transition-transform ${queueOpen ? 'rotate-180' : ''}`}
-            />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-1">
+    <div
+      data-testid="composer-dock"
+      className="pane-chat safe-x relative shrink-0 bg-background px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2"
+    >
+      {(planControl || queueCount > 0) && (
+        <Collapsible
+          className="flex flex-col"
+          open={queueOpen && queueCount > 0}
+          onOpenChange={setQueueOpen}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !queueOpen) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setQueueOpen(false);
+            if (editingId) taRef.current?.focus();
+            else queueTriggerRef.current?.focus();
+          }}
+        >
+          <div className="flex min-h-11 items-center gap-2 text-xs text-muted-foreground">
+            {planControl}
+            {queueCount > 0 && (
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="queue-trigger"
+                  ref={queueTriggerRef}
+                  className="flex min-h-11 items-center gap-1.5 rounded-md px-2 hover:bg-accent"
+                >
+                  <ListOrdered className="size-4" />
+                  {t('composer.queue', { count: queueCount })}
+                  <ChevronDown
+                    className={`size-3 transition-transform ${queueOpen ? '' : 'rotate-180'}`}
+                  />
+                </button>
+              </CollapsibleTrigger>
+            )}
+          </div>
+          <CollapsibleContent asChild>
             <section
-              className="max-h-[28dvh] space-y-1 overflow-y-auto"
-              aria-label={t('composer.queue', { count: state?.queue.length ?? 0 })}
+              className="order-first mb-1 max-h-[min(30dvh,16rem)] space-y-1.5 overflow-y-auto overscroll-contain rounded-xl border bg-card p-2"
+              aria-label={t('composer.queue', { count: queueCount })}
             >
               {state?.queue.map((item) => {
                 const queuedText = item.blocks
@@ -324,7 +383,7 @@ export function Composer({
                       item.id === editingId ? 'border-primary bg-primary/5' : 'bg-muted/40'
                     }`}
                   >
-                    <span className="min-w-0 flex-1 truncate text-sm" title={queuedText}>
+                    <span className="min-w-0 flex-1 break-words text-sm" title={queuedText}>
                       {queuedText || t('composer.attachments', { count: attachments })}
                     </span>
                     {imgCount > 0 && (
@@ -342,25 +401,27 @@ export function Composer({
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-10 shrink-0"
+                      className="size-11 shrink-0"
                       aria-label={t('composer.sendNow')}
                       title={t('composer.sendNow')}
                       disabled={!agentReady || item.id === editingId}
-                      onClick={() =>
+                      onClick={() => {
+                        setQueueOpen(false);
+                        taRef.current?.focus();
                         send({ type: 'prompt.sendNow', sessionId, id: item.id }).catch(
                           (e) =>
                             void import('sonner').then(({ toast }) =>
                               toast.error((e as Error).message),
                             ),
-                        )
-                      }
+                        );
+                      }}
                     >
                       <Send className="size-4" />
                     </Button>
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-10 shrink-0"
+                      className="size-11 shrink-0"
                       aria-label={t('composer.editQueued')}
                       disabled={
                         isSubmitting ||
@@ -390,7 +451,8 @@ export function Composer({
                             .filter((b) => b.type === 'resource_link')
                             .map((b) => ({ name: b.name ?? b.uri, uri: b.uri })),
                         );
-                        taRef.current?.focus();
+                        setQueueOpen(false);
+                        requestAnimationFrame(() => taRef.current?.focus());
                       }}
                     >
                       <Pencil className="size-4" />
@@ -398,10 +460,12 @@ export function Composer({
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-10 shrink-0"
+                      className="size-11 shrink-0"
                       aria-label={t('composer.removeQueued')}
                       onClick={() => {
                         if (item.id === editingId) cancelEdit();
+                        if (queueCount === 1) taRef.current?.focus();
+                        else queueTriggerRef.current?.focus();
                         send({ type: 'prompt.remove', sessionId, id: item.id }).catch(
                           (e) =>
                             void import('sonner').then(({ toast }) =>
@@ -515,103 +579,126 @@ export function Composer({
       />
       <div className="min-w-0 rounded-xl border border-input bg-card shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
         <DictationStatus dictation={dictation} />
-        <Textarea
-          ref={taRef}
-          value={text}
-          onChange={(e) => onTextChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !mentionOpen && enterToSend) {
-              e.preventDefault();
-              submit();
+        <div className="flex min-w-0 items-end gap-1 pr-1">
+          <Textarea
+            ref={taRef}
+            value={text}
+            onChange={(e) => onTextChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !mentionOpen && enterToSend) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder={agentReady ? t('composer.placeholder') : t('chat.agentNotReady')}
+            disabled={!agentReady}
+            rows={1}
+            className={`max-h-36 min-h-11 w-full min-w-0 flex-1 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent ${
+              overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
+            }`}
+          />
+          <Button
+            size="icon"
+            className="mb-1 size-11 shrink-0 rounded-full"
+            aria-label={
+              editingId
+                ? t('composer.saveEdit')
+                : text.trim().startsWith('/btw ') && btwOk
+                  ? t('aside.ask')
+                  : working
+                    ? t('composer.queued')
+                    : t('composer.send')
             }
-          }}
-          placeholder={agentReady ? t('composer.placeholder') : t('chat.agentNotReady')}
-          disabled={!agentReady}
-          rows={1}
-          className={`max-h-36 min-h-11 w-full min-w-0 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent ${
-            overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
-          }`}
-        />
-        <div className="flex items-center justify-between gap-2 p-1">
-          <div className="flex min-w-0 flex-wrap items-center">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={t('composer.attach')}
-              disabled={modelImages === false || isReadingImages}
-              title={modelImages === false ? t('composer.noImages') : undefined}
-              onClick={() => fileRef.current?.click()}
-            >
-              <ImageIcon className="size-5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={t('composer.mention')}
-              onClick={() => {
-                setText((v) => `${v}@`);
-                setMentionOpen(true);
-                setMentionQ('');
-                fetchMention('');
-                taRef.current?.focus();
+            disabled={
+              !agentReady ||
+              isSubmitting ||
+              isReadingImages ||
+              (!text.trim() && images.length === 0 && mentions.length === 0)
+            }
+            aria-busy={isSubmitting}
+            onClick={submit}
+          >
+            {editingId ? <Check className="size-5" /> : <Send className="size-5" />}
+          </Button>
+        </div>
+        <div className="flex min-w-0 items-center gap-0.5 p-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0"
+                aria-label={t('composer.actions')}
+              >
+                <Plus className="size-5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              side="top"
+              onCloseAutoFocus={(e) => {
+                const action = actionAfterClose.current;
+                actionAfterClose.current = null;
+                if (action) {
+                  e.preventDefault();
+                  if (action === 'mention') taRef.current?.focus();
+                }
               }}
             >
-              <AtSign className="size-5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10 shrink-0"
-              aria-label={t('cmd.title')}
-              onClick={() => setCmdOpen(true)}
-            >
-              <span
-                aria-hidden="true"
-                className="flex size-6 items-center justify-center rounded-md border text-sm font-semibold"
+              <DropdownMenuItem
+                className="min-h-11"
+                disabled={modelImages === false || isReadingImages}
+                title={modelImages === false ? t('composer.noImages') : undefined}
+                onSelect={() => fileRef.current?.click()}
               >
-                /
-              </span>
-            </Button>
-            <DictationButton dictation={dictation} disabled={!agentReady} />
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {working && (
-              <Button
-                variant="destructive"
-                size="icon"
-                className="size-10 shrink-0 rounded-full"
-                aria-label={t('composer.stop')}
-                onClick={() => send({ type: 'cancel', sessionId }).catch(() => {})}
+                <ImageIcon className="size-5" />
+                {t('composer.attach')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-11"
+                onSelect={() => {
+                  actionAfterClose.current = 'mention';
+                  setText((v) => `${v}@`);
+                  setMentionOpen(true);
+                  setMentionQ('');
+                  fetchMention('');
+                  taRef.current?.focus();
+                }}
               >
-                <Square className="size-4 fill-current" />
-              </Button>
-            )}
+                <AtSign className="size-5" />
+                {t('composer.mention')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-11"
+                onSelect={() => {
+                  actionAfterClose.current = 'command';
+                  setCmdOpen(true);
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-6 items-center justify-center rounded-md border text-sm font-semibold"
+                >
+                  /
+                </span>
+                {t('cmd.title')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DictationButton dictation={dictation} disabled={!agentReady} />
+          <StatusStrip state={state} sessionId={sessionId} />
+          {state?.usage && <UsageBar state={state} />}
+          {working && (
             <Button
+              variant="destructive"
               size="icon"
-              className="size-10 shrink-0 rounded-full"
-              aria-label={
-                editingId
-                  ? t('composer.saveEdit')
-                  : text.trim().startsWith('/btw ') && btwOk
-                    ? t('aside.ask')
-                    : working
-                      ? t('composer.queued')
-                      : t('composer.send')
-              }
-              disabled={
-                !agentReady ||
-                isSubmitting ||
-                isReadingImages ||
-                (!text.trim() && images.length === 0 && mentions.length === 0)
-              }
-              aria-busy={isSubmitting}
-              onClick={submit}
+              className="size-11 shrink-0 rounded-full"
+              aria-label={t('composer.stop')}
+              onClick={() => send({ type: 'cancel', sessionId }).catch(() => {})}
             >
-              {editingId ? <Check className="size-5" /> : <Send className="size-5" />}
+              <Square className="size-4 fill-current" />
             </Button>
-          </div>
+          )}
         </div>
       </div>
 

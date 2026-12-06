@@ -119,7 +119,7 @@ test('mic shares the action row; consent, transcript insertion, reload and delet
   await startSession(page);
   const input = page.locator('textarea').first();
   const mic = page.getByRole('button', { name: 'Dictate by voice', exact: true });
-  const attach = page.getByRole('button', { name: 'Attach image' });
+  const attach = page.getByRole('button', { name: 'Attach and more actions' });
   expect((await mic.boundingBox())?.y).toBe((await attach.boundingBox())?.y);
   await input.fill('Hello world');
   await input.evaluate((el) => el.setSelectionRange(5, 5));

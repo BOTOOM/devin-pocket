@@ -59,10 +59,11 @@ for (const [width, height] of [
     if (width >= 1024) {
       await expect(sidebar.locator('[aria-current="page"]')).toHaveCount(1);
       await expect
-        .poll(async () => (await page.getByTestId('main-pane').boundingBox())?.width)
+        .poll(async () => (await page.getByTestId('composer-dock').boundingBox())?.width)
         .toBeLessThanOrEqual(860);
     }
     for (const chip of ['mode', 'reasoning', 'model']) {
+      await page.locator('[data-chip="settings"]').click();
       await page.locator(`[data-chip="${chip}"]`).click();
       await panel(chip === 'model' ? 880 : 560);
       if (chip === 'model') {
@@ -73,6 +74,7 @@ for (const [width, height] of [
         await panel(880);
       }
       await page.keyboard.press('Escape');
+      await expect(page.locator('[data-chip="settings"]')).toBeFocused();
     }
     await page.locator('textarea').fill('Review the workspace');
     await page.keyboard.press('Enter');
