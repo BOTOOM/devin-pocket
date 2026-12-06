@@ -827,12 +827,15 @@ const agent: Agent = {
     if (!authenticated) throw NOT_AUTHENTICATED();
     const ptext = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('');
     if (ptext === 'REPORT_IMAGE') {
-      const image = params.prompt.find((block) => block.type === 'image');
-      if (!image) throw new Error('Missing image block');
-      const digest = createHash('sha256').update(image.data, 'base64').digest('hex');
+      const images = params.prompt.filter((block) => block.type === 'image');
+      if (!images.length) throw new Error('Missing image block');
+      const received = images.map(({ data, mimeType }) => {
+        const digest = createHash('sha256').update(data, 'base64').digest('hex');
+        return `Received ${mimeType} ${digest}`;
+      });
       await update({
         sessionUpdate: 'agent_message_chunk',
-        content: text(`Received ${image.mimeType} ${digest}`),
+        content: text(received.join('\n')),
       });
       return { stopReason: 'end_turn' };
     }

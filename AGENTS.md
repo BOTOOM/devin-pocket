@@ -60,8 +60,8 @@ devin acp child (stdio JSON-RPC)
 - `bin/devin-pocket.mjs` — CLI entry (runs `dist/server.mjs`; **rebuild after edits**).
 - `src/server/cli.ts` — arg dispatch, supervisor, daemonize, runServer, help, `models`.
 - `src/server/args.ts` — `parseArgs`/`serializeArgs` (roundtrip-tested).
-- `src/server/http.ts` — WS envelope (zod-validated), origin check, `maxPayload` 34 MiB
-  (8 images per prompt, up to 10 MiB each and 24 MiB raw total; see `src/shared/attachments.ts`),
+- `src/server/http.ts` — WS envelope (zod-validated), origin check, `maxPayload` ~29 MiB
+  (8 images per prompt, up to 10 MiB each and 20 MiB raw total; see `src/shared/attachments.ts`),
   `/api/health` `/api/doctor` `/api/fs`, static file guard.
 - `src/server/acp/agent.ts` — AgentProcess (see ACP facts below).
 - `src/server/acp/normalize.ts` — ACP updates → `SessionEvent`s (tool calls, plan,

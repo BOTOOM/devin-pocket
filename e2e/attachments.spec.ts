@@ -39,7 +39,7 @@ test('counts images and bytes across selections and frees space when an image is
   const extra = image('extra.svg', 5 * 1024 * 1024);
   await picker.setInputFiles(extra);
   await expect(
-    page.getByText('Las imágenes no pueden superar 24 MiB en total por mensaje'),
+    page.getByText('Las imágenes no pueden superar 20 MiB en total por mensaje'),
   ).toBeVisible();
   await expect(page.getByAltText(extra.name)).toHaveCount(0);
   await page.getByRole('button', { name: /large-1\.svg/ }).click();

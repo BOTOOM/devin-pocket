@@ -165,7 +165,10 @@ describe('devin-pocket server', () => {
     c.ws.close();
   });
 
-  it('forwards a 2 MiB image from WebSocket to ACP intact', async () => {
+  it.each([
+    { name: 'a 2 MiB image', sizes: [2 * 1024 * 1024] },
+    { name: 'two 10 MiB images in one prompt', sizes: [10 * 1024 * 1024, 10 * 1024 * 1024] },
+  ])('forwards $name from WebSocket to ACP intact', async ({ sizes }) => {
     const c = wsClient(h.port);
     try {
       await c.waitFor((m) => m.type === 'hello');
@@ -173,16 +176,19 @@ describe('devin-pocket server', () => {
       const snapshot = await c.waitFor((m) => m.type === 'session.snapshot');
       if (snapshot.type !== 'session.snapshot') throw new Error('expected snapshot');
       const { sessionId } = snapshot.state;
-      const bytes = Buffer.alloc(2 * 1024 * 1024, 0xff);
-      const digest = createHash('sha256').update(bytes).digest('hex');
+      const images = sizes.map((size, index) => {
+        const bytes = Buffer.alloc(size, 0xff - index);
+        return {
+          block: { type: 'image' as const, mimeType: 'image/jpeg', data: bytes.toString('base64') },
+          digest: createHash('sha256').update(bytes).digest('hex'),
+        };
+      });
+      const expected = images.map(({ digest }) => `Received image/jpeg ${digest}`).join('\n');
       c.send(
         {
           type: 'prompt.enqueue',
           sessionId,
-          blocks: [
-            { type: 'text', text: 'REPORT_IMAGE' },
-            { type: 'image', mimeType: 'image/jpeg', data: bytes.toString('base64') },
-          ],
+          blocks: [{ type: 'text', text: 'REPORT_IMAGE' }, ...images.map(({ block }) => block)],
         },
         'large-image',
       );
@@ -194,12 +200,14 @@ describe('devin-pocket server', () => {
           m.type === 'session.event' &&
           m.sessionId === sessionId &&
           m.event.type === 'agentChunk' &&
-          m.event.text === `Received image/jpeg ${digest}`,
+          m.event.text === expected,
       );
-      await c.waitFor(
+      const ended = await c.waitFor(
         (m) =>
           m.type === 'session.event' && m.sessionId === sessionId && m.event.type === 'turnEnded',
       );
+      expect(ended).toMatchObject({ event: { stopReason: 'end_turn' } });
+      expect(h.agent.status.phase).toBe('ready');
       c.send({ type: 'session.close', sessionId }, 'close-image-session');
       await c.waitFor((m) => m.type === 'ack' && m.id === 'close-image-session');
     } finally {
@@ -227,8 +235,8 @@ describe('devin-pocket server', () => {
       },
       {
         type: 'prompt.update',
-        blocks: Array.from({ length: 3 }, () => image(MAX_PROMPT_IMAGE_BYTES / 3 + 1)),
-        error: 'Prompt images exceed 24 MiB total',
+        blocks: [image(MAX_IMAGE_BYTES), image(MAX_PROMPT_IMAGE_BYTES - MAX_IMAGE_BYTES), image(1)],
+        error: 'Prompt images exceed 20 MiB total',
       },
     ] satisfies {
       type: 'prompt' | 'prompt.enqueue' | 'prompt.update';
