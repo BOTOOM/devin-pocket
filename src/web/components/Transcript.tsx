@@ -328,6 +328,23 @@ const Item = memo(function Item({
   }
 });
 
+function copyableMessageText(blocks: ContentBlock[]): string {
+  const parts: string[] = [];
+  let text = '';
+  for (const block of blocks) {
+    if (block.type === 'text') {
+      text += block.text;
+    } else {
+      if (text) parts.push(text);
+      text = '';
+      if (block.type === 'resource_link') parts.push(`@${block.name ?? block.uri}`);
+      if (block.type === 'resource' && 'text' in block.resource) parts.push(block.resource.text);
+    }
+  }
+  if (text) parts.push(text);
+  return parts.join('\n');
+}
+
 function MessageActions({
   blocks,
   step,
@@ -340,22 +357,12 @@ function MessageActions({
   onStepAction?: (action: StepAction, step: ConversationStep) => void;
 }) {
   const t = useT();
+  const value = copyableMessageText(blocks);
+  const canCopy = value.trim().length > 0;
+  if (!canCopy && (!onStepAction || !(step?.fork || step?.revert))) return null;
+
   const copy = async () => {
-    const parts: string[] = [];
-    let text = '';
-    for (const block of blocks) {
-      if (block.type === 'text') {
-        text += block.text;
-      } else {
-        if (text) parts.push(text);
-        text = '';
-        if (block.type === 'resource_link') parts.push(`@${block.name ?? block.uri}`);
-        if (block.type === 'resource' && 'text' in block.resource) parts.push(block.resource.text);
-      }
-    }
-    if (text) parts.push(text);
     try {
-      const value = parts.join('\n');
       if (navigator.clipboard) await navigator.clipboard.writeText(value);
       else {
         const input = document.createElement('textarea');
@@ -381,16 +388,18 @@ function MessageActions({
   const style = 'size-7 rounded-sm [@media(pointer:coarse)]:w-9';
   return (
     <div className="flex text-muted-foreground opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-active:opacity-100">
-      <Button
-        variant="ghost"
-        size="icon"
-        className={style}
-        aria-label={t('chat.copyMessage')}
-        title={t('chat.copyMessage')}
-        onClick={() => void copy()}
-      >
-        <Copy className="size-3.5" aria-hidden="true" />
-      </Button>
+      {canCopy && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={style}
+          aria-label={t('chat.copyMessage')}
+          title={t('chat.copyMessage')}
+          onClick={() => void copy()}
+        >
+          <Copy className="size-3.5" aria-hidden="true" />
+        </Button>
+      )}
       {step &&
         onStepAction &&
         (['fork', 'revert'] as const)

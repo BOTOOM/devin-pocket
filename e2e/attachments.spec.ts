@@ -12,6 +12,16 @@ function image(name: string, bytes = 1024) {
   return { name, mimeType: 'image/svg+xml', buffer };
 }
 
+test('does not offer text copy for an image-only message', async ({ page }) => {
+  await page.goto('/#/');
+  await startSession(page);
+  await page.locator('input[type=file]').setInputFiles(image('image-only.svg'));
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  const message = page.getByTestId('user-message');
+  await expect(message.locator('img')).toBeVisible();
+  await expect(message.locator('button[aria-label="Copiar mensaje"]')).toHaveCount(0);
+});
+
 test('blocks sending draft text until the selected image is ready', async ({ page }) => {
   await page.addInitScript(() => {
     const read = FileReader.prototype.readAsDataURL;
