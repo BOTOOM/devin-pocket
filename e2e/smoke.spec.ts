@@ -314,6 +314,86 @@ test('ACP Markdown renders on mobile without losing file references or code', as
   expect(overflows).toBe(false);
 });
 
+for (const width of [390, 1440]) {
+  test(`queue expands upward inline without blocking the composer at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto('/#/');
+    await startSession(page);
+    const input = page.locator('textarea');
+    const dock = page.getByTestId('composer-dock');
+    const trigger = dock.getByTestId('queue-trigger');
+    const queue = dock.getByRole('region', { name: /En cola|Queued/i });
+    const stop = page.getByRole('button', { name: /^(Detener|Stop)$/ });
+    await input.fill('QUEUE_HOLD');
+    await input.press('Enter');
+    try {
+      await expect(page.getByText('Working on queued task')).toBeVisible();
+      for (let i = 0; i < 4; i++) {
+        await expect(input).toHaveValue('');
+        await input.fill(`QUEUED_${i} ${'A longer queued message. '.repeat(8)}`);
+        await input.press('Enter');
+        await expect(trigger).toContainText(`(${i + 1})`);
+      }
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(queue).toHaveCount(0);
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(queue).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0);
+      const panelBox = await queue.boundingBox();
+      const triggerBox = await trigger.boundingBox();
+      if (!panelBox || !triggerBox) throw new Error('Queue panel and trigger must be visible');
+      expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(triggerBox.y);
+      expect(panelBox.height).toBeLessThanOrEqual(247);
+      await expect.poll(() => queue.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      await input.fill('Keep this unsent draft');
+      await input.focus();
+      await expect(input).toBeFocused();
+      await expect(queue).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        .toBe(true);
+      await trigger.click();
+      await expect(queue).toHaveCount(0);
+      await expect(input).toHaveValue('Keep this unsent draft');
+      await trigger.click();
+      await queue
+        .getByRole('button', { name: /Quitar mensaje|Remove message/i })
+        .first()
+        .click();
+      await expect(trigger).toContainText('(3)');
+      await expect(queue).not.toContainText('QUEUED_0');
+      await expect(input).toHaveValue('Keep this unsent draft');
+      await trigger.focus();
+      await page.keyboard.press('Escape');
+      await expect(queue).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await trigger.click();
+      for (let count = 3; count > 0; count--) {
+        await queue
+          .getByRole('button', { name: /Quitar mensaje|Remove message/i })
+          .first()
+          .click();
+        await expect(queue.locator(':scope > div')).toHaveCount(count - 1);
+      }
+      await expect(trigger).toHaveCount(0);
+      await input.fill('AFTER_EMPTY');
+      await input.press('Enter');
+      await expect(trigger).toContainText('(1)');
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(queue).toHaveCount(0);
+    } finally {
+      if (await stop.isVisible()) {
+        await stop.click();
+        await expect(stop).toHaveCount(0);
+      }
+    }
+  });
+}
+
 test('queue can interrupt an active turn on mobile', async ({ page }) => {
   await page.goto('/#/');
   await startSession(page);
