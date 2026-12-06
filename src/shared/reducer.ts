@@ -24,13 +24,36 @@ export function initialSessionState(sessionId: string, cwd: string): SessionStat
 export function applyEvent(state: SessionState, ev: SessionEvent, now = Date.now()): SessionState {
   const s: SessionState = { ...state, seq: state.seq + 1 };
   switch (ev.type) {
+    case 'userPrompt':
+      s.items = [...s.items, { kind: 'user', id: ev.id, blocks: ev.blocks, at: now }];
+      return s;
+    case 'userMessageIdentified': {
+      const idx = s.items.findLastIndex((item) => item.kind === 'user' && item.id === ev.id);
+      const item = s.items[idx];
+      if (item?.kind === 'user')
+        s.items = s.items.with(idx, { ...item, userMessageId: ev.userMessageId });
+      return s;
+    }
     case 'userChunk': {
       const last = s.items.at(-1);
-      if (last?.kind === 'user' && now - last.at < 2000) {
+      if (
+        last?.kind === 'user' &&
+        last.userMessageId === ev.userMessageId &&
+        (ev.userMessageId !== undefined || now - last.at < 2000)
+      ) {
         const merged: TranscriptItem = { ...last, blocks: [...last.blocks, ev.block] };
         s.items = [...s.items.slice(0, -1), merged];
       } else {
-        s.items = [...s.items, { kind: 'user', id: newId(), blocks: [ev.block], at: now }];
+        s.items = [
+          ...s.items,
+          {
+            kind: 'user',
+            id: newId(),
+            userMessageId: ev.userMessageId,
+            blocks: [ev.block],
+            at: now,
+          },
+        ];
       }
       return s;
     }

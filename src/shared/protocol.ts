@@ -175,7 +175,7 @@ export interface SessionSummary {
 export type TurnPhase = 'idle' | 'working' | 'awaitingPermission' | 'cancelling';
 
 export type TranscriptItem =
-  | { kind: 'user'; id: string; blocks: ContentBlock[]; at: number }
+  | { kind: 'user'; id: string; userMessageId?: string; blocks: ContentBlock[]; at: number }
   | { kind: 'agent'; id: string; text: string; streaming: boolean; at: number }
   | { kind: 'thought'; id: string; text: string; streaming: boolean; at: number }
   | {
@@ -316,7 +316,9 @@ export interface SessionState {
 // ---------------------------------------------------------------------------
 
 export type SessionEvent =
-  | { type: 'userChunk'; block: ContentBlock }
+  | { type: 'userChunk'; block: ContentBlock; userMessageId?: string }
+  | { type: 'userPrompt'; id: string; blocks: ContentBlock[] }
+  | { type: 'userMessageIdentified'; id: string; userMessageId: string }
   | { type: 'agentChunk'; text: string; at?: number }
   | { type: 'thoughtChunk'; text: string; at?: number }
   | {
@@ -511,6 +513,7 @@ export type StepAction = 'fork' | 'revert';
 
 export interface ConversationStep {
   id: string;
+  userMessageId?: string;
   stepNumber: number;
   summary: string;
   fork: boolean;

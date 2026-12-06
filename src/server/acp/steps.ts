@@ -9,6 +9,7 @@ const step = z.object({
   stepId: id.nullish(),
   stepNumber: node,
   summary: z.string(),
+  kind: z.string().nullish(),
   userMessageId: id.nullish(),
   forkTargetNodeId: node.nullish(),
   revertTargetNodeId: node.nullish(),
@@ -69,6 +70,9 @@ export function parseSteps(result: unknown, byUserMessageId: boolean): AgentStep
     parsed.push({
       display: {
         id: key,
+        ...(byUserMessageId && s.kind !== 'questionAnswer' && s.userMessageId
+          ? { userMessageId: s.userMessageId }
+          : {}),
         stepNumber: s.stepNumber,
         summary: s.summary,
         fork: forkTarget !== undefined,

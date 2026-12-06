@@ -551,7 +551,7 @@ async function runSlowTurn(): Promise<'end_turn' | 'cancelled'> {
 
 // sessions created via session/new are remembered so listSessions can return them
 const created: { sessionId: string; cwd: string; title: string | null; updatedAt: string }[] = [];
-const stepHistory = new Map<string, { stepId: string; summary: string }[]>();
+const stepHistory = new Map<string, { stepId: string; userMessageId: string; summary: string }[]>();
 let stepPicker = false;
 
 const FAKE_SESSIONS = () => [
@@ -639,7 +639,9 @@ const agent: Agent = {
           'cognition.ai/sessionListSortDirection': true,
           'cognition.ai/midTurnPrompts': true,
           'cognition.ai/chains': true,
-          ...(stepPicker ? { 'cognition.ai/revert': true } : {}),
+          ...(stepPicker
+            ? { 'cognition.ai/revert': true, 'cognition.ai/revertByUserMessageId': true }
+            : {}),
           'cognition.ai/sessionListContentSearch': true,
           'cognition.ai/sessionRename': true,
           'cognition.ai/editableCommands': true,
@@ -720,7 +722,11 @@ const agent: Agent = {
     const history = stepHistory.get(sessionId);
     if (history) {
       for (const step of history) {
-        await update({ sessionUpdate: 'user_message_chunk', content: text(step.summary) });
+        await update({
+          sessionUpdate: 'user_message_chunk',
+          content: text(step.summary),
+          messageId: step.userMessageId,
+        });
         await update({
           sessionUpdate: 'agent_message_chunk',
           content: text(`Done: ${step.summary}`),
@@ -832,13 +838,16 @@ const agent: Agent = {
       return {
         steps: history.map((step, i) => ({
           ...step,
+          stepId: i % 2 ? null : step.stepId,
           stepNumber: i + 1,
           kind: 'prompt',
           futureField: true,
         })),
       };
     }
-    const index = history.findIndex((step) => step.stepId === params.stepId);
+    const index = history.findIndex(
+      (step) => step.stepId === params.stepId || step.userMessageId === params.userMessageId,
+    );
     if (index < 0)
       throw RequestError.invalidParams('Target step is no longer on the current chain');
     switch (method) {
@@ -906,10 +915,21 @@ const agent: Agent = {
     if (ptext.startsWith('STEP_FIXTURE ')) {
       const summary = ptext.slice('STEP_FIXTURE '.length);
       const history = stepHistory.get(params.sessionId) ?? [];
-      history.push({ stepId: crypto.randomUUID(), summary });
+      const userMessageId = crypto.randomUUID();
+      history.push({ stepId: crypto.randomUUID(), userMessageId, summary });
       stepHistory.set(params.sessionId, history);
+      if (history.length % 2 === 0) {
+        await update({
+          sessionUpdate: 'user_message_chunk',
+          content: text(ptext),
+          messageId: userMessageId,
+        });
+      }
       await update({ sessionUpdate: 'agent_message_chunk', content: text(`Done: ${summary}`) });
-      return { stopReason: 'end_turn' };
+      return {
+        stopReason: 'end_turn',
+        ...(history.length % 2 ? { _meta: { 'cognition.ai/userMessageId': userMessageId } } : {}),
+      };
     }
     if (ptext.startsWith('/btw ')) {
       // real agent: /btw only works on a declared side chain; without the

@@ -26,7 +26,7 @@ import type {
 } from '../shared/protocol.js';
 import { applyEvent, initialSessionState } from '../shared/reducer.js';
 import type { AgentProcess } from './acp/agent.js';
-import { normalizeUpdate } from './acp/normalize.js';
+import { normalizeUpdate, userMessageIdOf } from './acp/normalize.js';
 import type { StepTarget } from './acp/steps.js';
 import type { Logger } from './log.js';
 import { titlesFile } from './paths.js';
@@ -90,7 +90,15 @@ export class SessionManager {
   private elicitations = new Map<string, PendingElicitation>();
   private permSeq = 0;
   /** sessionId → prompt text whose user_message_chunk echo should be swallowed */
-  private echoExpect = new Map<string, { text: string; buf: string }>();
+  private echoExpect = new Map<
+    string,
+    {
+      id?: string;
+      text: string;
+      buf: string;
+      userMessageId?: string;
+    }
+  >();
   private lastList: SessionSummary[] = [];
   private active = new Set<string>();
   private interrupting = new Set<string>();
@@ -205,12 +213,23 @@ export class SessionManager {
       const ex = this.echoExpect.get(sid);
       if (ex) {
         const acc = ex.buf + text;
-        if (acc === ex.text) {
-          this.echoExpect.delete(sid);
-          return;
-        }
         if (ex.text.startsWith(acc)) {
           ex.buf = acc;
+          const userMessageId = userMessageIdOf(n.update);
+          if (userMessageId) {
+            if (ex.userMessageId && ex.userMessageId !== userMessageId) ex.id = undefined;
+            ex.userMessageId = userMessageId;
+          }
+          if (acc === ex.text) {
+            if (ex.id && ex.userMessageId) {
+              this.emitEvent(sid, {
+                type: 'userMessageIdentified',
+                id: ex.id,
+                userMessageId: ex.userMessageId,
+              });
+            }
+            this.echoExpect.delete(sid);
+          }
           return;
         }
         this.echoExpect.delete(sid);
@@ -627,17 +646,36 @@ export class SessionManager {
   private async steer(sessionId: string, blocks: CB[]): Promise<void> {
     const s = this.sessions.get(sessionId);
     if (!s || s.loading) throw new Error('session is not open');
-    const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
-    if (text) this.echoExpect.set(sessionId, { text, buf: '' });
-    for (const b of blocks) this.emitEvent(sessionId, { type: 'userChunk', block: b });
     try {
-      await this.agent.prompt(sessionId, blocks as ContentBlock[]);
+      await this.promptWithEcho(sessionId, blocks, 'steer');
     } catch (e) {
       this.emitEvent(sessionId, { type: 'error', message: (e as Error).message });
       throw e;
     } finally {
       this.echoExpect.delete(sessionId);
     }
+  }
+
+  private async promptWithEcho(
+    sessionId: string,
+    blocks: CB[],
+    mode: 'prompt' | 'steer' = 'prompt',
+  ) {
+    const id = crypto.randomUUID();
+    const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    if (mode === 'steer') {
+      const pending = this.echoExpect.get(sessionId);
+      if (pending) pending.id = undefined;
+    }
+    const echo = { id: mode === 'prompt' ? id : undefined, text, buf: '' };
+    if (text) this.echoExpect.set(sessionId, echo);
+    this.emitEvent(sessionId, { type: 'userPrompt', id, blocks });
+    const response = await this.agent.prompt(sessionId, blocks as ContentBlock[]);
+    const userMessageId = userMessageIdOf(response);
+    if (userMessageId) {
+      this.emitEvent(sessionId, { type: 'userMessageIdentified', id, userMessageId });
+    }
+    return response;
   }
 
   async prompt(sessionId: string, blocks: CB[]): Promise<{ stopReason: string }> {
@@ -649,14 +687,10 @@ export class SessionManager {
       throw new Error('session is not open or already working');
     this.active.add(sessionId);
     this.emitEvent(sessionId, { type: 'turnStarted' });
-    // local echo; agent's user_message_chunk echo is suppressed in handleNotification
-    const text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
-    if (text) this.echoExpect.set(sessionId, { text, buf: '' });
-    for (const b of blocks) this.emitEvent(sessionId, { type: 'userChunk', block: b });
     let success = false;
     let stopReason: string | undefined;
     try {
-      const res = await this.agent.prompt(sessionId, blocks as ContentBlock[]);
+      const res = await this.promptWithEcho(sessionId, blocks);
       success = true;
       stopReason = res.stopReason;
       this.emitEvent(sessionId, { type: 'turnEnded', stopReason: res.stopReason });

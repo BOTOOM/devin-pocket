@@ -11,10 +11,12 @@ import { send } from '@/lib/ws';
 export function StepPickerSheet({
   sessionId,
   action,
+  directRevert,
   onClose,
 }: {
   sessionId: string;
   action: StepAction;
+  directRevert?: { step: ConversationStep; preview: Promise<RevertPreview> };
   onClose: () => void;
 }) {
   const t = useT();
@@ -30,17 +32,26 @@ export function StepPickerSheet({
 
   useEffect(() => {
     let active = true;
-    send({ type: 'steps.list', sessionId })
-      .then((result) => {
-        if (active) setSteps(result as ConversationStep[]);
-      })
-      .catch((e: Error) => {
-        if (active) setError(e.message);
-      });
+    const reportError = (e: Error) => {
+      if (active) setError(e.message);
+    };
+    if (directRevert) {
+      directRevert.preview
+        .then((preview) => {
+          if (active) setConfirmation({ step: directRevert.step, preview });
+        })
+        .catch(reportError);
+    } else {
+      send({ type: 'steps.list', sessionId })
+        .then((result) => {
+          if (active) setSteps(result as ConversationStep[]);
+        })
+        .catch(reportError);
+    }
     return () => {
       active = false;
     };
-  }, [sessionId]);
+  }, [sessionId, directRevert]);
 
   const pick = async (step: ConversationStep) => {
     setBusy(true);
@@ -102,12 +113,16 @@ export function StepPickerSheet({
       >
         <div className="space-y-1">
           <SheetTitle>
-            {issues ? t('steps.done') : confirmation ? t('steps.preview') : t(`steps.${action}`)}
+            {issues
+              ? t('steps.done')
+              : confirmation || directRevert
+                ? t('steps.preview')
+                : t(`steps.${action}`)}
           </SheetTitle>
           <SheetDescription>
             {issues
               ? t('steps.partial')
-              : confirmation
+              : confirmation || directRevert
                 ? t('steps.previewDescription')
                 : t('steps.pick')}
           </SheetDescription>
@@ -163,6 +178,8 @@ export function StepPickerSheet({
               </div>
             )}
           </div>
+        ) : directRevert ? (
+          !error && <p role="status">{t('steps.previewLoading')}</p>
         ) : (
           <>
             {!!available?.length && (

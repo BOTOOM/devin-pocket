@@ -291,6 +291,15 @@ describe('devin-pocket server', () => {
       }
       const [prepare, edit, conflict] = await list();
       if (!prepare || !edit || !conflict) throw new Error('expected three steps');
+      const messageIds = (id: string) =>
+        h.sessions
+          .openStates()
+          .find((s) => s.sessionId === id)
+          ?.items.filter((item) => item.kind === 'user')
+          .map((item) => item.userMessageId);
+      const ids = [prepare, edit, conflict].map((step) => step.userMessageId);
+      expect(ids).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
+      expect(messageIds(sessionId)).toEqual(ids);
       expect([prepare, edit, conflict].map((step) => [step.stepNumber, step.summary])).toEqual([
         [1, 'prepare'],
         [2, 'edit'],
@@ -304,6 +313,7 @@ describe('devin-pocket server', () => {
       };
       expect(fork.sessionId).not.toBe(sessionId);
       expect(await ok({ type: 'steps.list', sessionId: fork.sessionId })).toEqual([prepare]);
+      expect(messageIds(fork.sessionId)).toEqual([prepare.userMessageId]);
       expect(await list()).toEqual([prepare, edit, conflict]);
 
       const preview = (stepId: string) =>
@@ -329,6 +339,7 @@ describe('devin-pocket server', () => {
         { text: 'Done: prepare' },
       ]);
       expect(await list()).toEqual([prepare]);
+      expect(messageIds(sessionId)).toEqual([prepare.userMessageId]);
       expect(
         await request({ type: 'steps.revert', sessionId, previewId: pending.previewId }),
       ).toMatchObject({ ok: false });
