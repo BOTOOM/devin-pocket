@@ -55,6 +55,24 @@ test('fake agent home → session → prompt → permission → tool and usage',
   await expect(rail.getByRole('region', { name: /En cola|Queued/i })).toHaveCount(0);
   await page.getByText('Done — ./src has 3 entries.', { exact: true }).click();
   await page.screenshot({ path: testInfo.outputPath('compact-desktop.png'), scale: 'css' });
+
+  // A plan rail can make an existing draft wrap beyond the textarea's height cap.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await rail.getByRole('button', { name: /Ocultar plan|Hide plan/i }).click();
+  const input = page.locator('textarea');
+  const draft = 'Keep this draft visible while resizing. '.repeat(9);
+  await input.fill(draft);
+  await expect(input).toHaveCSS('overflow-y', 'hidden');
+  const wideHeight = (await input.boundingBox())?.height ?? 0;
+  expect(wideHeight).toBeLessThan(144);
+  await page.getByTestId('plan-trigger').click();
+  await expect(input).toHaveCSS('overflow-y', 'auto');
+  await expect.poll(async () => (await input.boundingBox())?.height).toBe(144);
+  await expect(input).toHaveValue(draft);
+  await rail.getByRole('button', { name: /Ocultar plan|Hide plan/i }).click();
+  await expect(input).toHaveCSS('overflow-y', 'hidden');
+  await expect.poll(async () => (await input.boundingBox())?.height).toBe(wideHeight);
+  await expect(input).toHaveValue(draft);
 });
 
 test('compact controls stay on one row with long settings on a narrow phone', async ({ page }) => {

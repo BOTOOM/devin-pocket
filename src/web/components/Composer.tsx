@@ -256,15 +256,28 @@ export function Composer({
     if (!editingId) saveDraft(sessionId, { text, images, mentions });
   }, [sessionId, text, images, mentions, editingId]);
 
-  // Auto-grow up to ~6 lines; scrollbar only once overflowing.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: recalc only when text changes
+  // Auto-grow on text or available-width changes; scroll only beyond ~6 lines.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: text is a resize trigger
   useEffect(() => {
     const el = taRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    const max = 6 * 24;
-    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
-    setOverflow(el.scrollHeight > max);
+    const resize = () => {
+      el.style.height = 'auto';
+      const max = 6 * 24;
+      const height = el.scrollHeight;
+      el.style.height = `${Math.min(height, max)}px`;
+      setOverflow(height > max);
+    };
+    let width = el.clientWidth;
+    resize();
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el.clientWidth;
+      if (nextWidth === width) return;
+      width = nextWidth;
+      resize();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text]);
 
   return (
