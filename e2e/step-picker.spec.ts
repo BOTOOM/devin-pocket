@@ -41,7 +41,10 @@ test('searches prior steps, previews and confirms revert, then forks on mobile',
   await expect(page.getByText('Done: prepare workspace', { exact: true })).toHaveCount(1);
   expect(page.url()).toBe(source);
 
-  await page.getByRole('button', { name: /Comandos|Commands/i }).click();
+  await page
+    .getByRole('button', { name: /Adjuntar y más acciones|Attach and more actions/i })
+    .click();
+  await page.getByRole('menuitem', { name: /Comandos|Commands/i }).click();
   await sheet.getByRole('option', { name: /\/fork/ }).click();
   await sheet.getByRole('button', { name: /prepare workspace/ }).click();
   await expect(page).toHaveURL((url) => url.href !== source && url.hash.includes('fork-'));

@@ -30,7 +30,7 @@ export function DictationButton({
     <Button
       variant={listening ? 'destructive' : 'ghost'}
       size="icon"
-      className="size-10 shrink-0"
+      className="size-11 shrink-0"
       disabled={disabled}
       aria-label={t(listening ? 'dictation.stop' : busy ? 'dictation.cancel' : 'dictation.start')}
       title={t(listening ? 'dictation.stop' : 'dictation.start')}

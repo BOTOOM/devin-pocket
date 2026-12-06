@@ -1,7 +1,7 @@
 import { estimateCost } from '@shared/cost';
 import type { SessionState } from '@shared/protocol';
 import { sumTurnStats } from '@shared/reducer';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Sheet,
   SheetContent,
@@ -24,9 +24,11 @@ export function UsageBar({ state }: { state: SessionState }) {
   const t = useT();
   const catalog = useStore((s) => s.catalog);
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const usage = state.usage;
   if (!usage) return null;
-  const pct = usage.size > 0 ? Math.min(100, (usage.used / usage.size) * 100) : 0;
+  const pct = usage.size > 0 ? Math.max(0, Math.min(100, (usage.used / usage.size) * 100)) : null;
+  const percentage = pct === null ? '—' : `${pct.toFixed(0)}%`;
   const totals = sumTurnStats(state.turnStats);
   const cost =
     usage.cost ?? (catalog.status === 'ready' ? estimateCost(state.turnStats, catalog) : undefined);
@@ -35,36 +37,52 @@ export function UsageBar({ state }: { state: SessionState }) {
     <>
       <button
         type="button"
-        className="flex w-full items-center gap-2"
+        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-lg px-1 text-muted-foreground hover:bg-accent"
+        ref={triggerRef}
         data-chip="usage"
         onClick={() => setOpen(true)}
-        aria-label={t('usage.title')}
+        aria-label={`${t('usage.title')} · ${t('usage.context')}: ${percentage}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={`${fmtTokens(usage.used)} / ${usage.size > 0 ? fmtTokens(usage.size) : '—'}`}
       >
-        <div
-          className="h-1.5 flex-1 overflow-hidden rounded-full"
-          style={{ background: 'var(--usage-track)' }}
-        >
-          <div
-            className="h-full rounded-full transition-[width]"
-            style={{ width: `${pct}%`, background: usageColor(pct) }}
-          />
-        </div>
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {fmtTokens(usage.used)} / {fmtTokens(usage.size)}
-        </span>
+        <svg className="size-6 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="14" fill="none" stroke="var(--usage-track)" strokeWidth="3" />
+          {pct !== null && (
+            <circle
+              cx="18"
+              cy="18"
+              r="14"
+              fill="none"
+              pathLength="100"
+              stroke={usageColor(pct)}
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray={`${pct} 100`}
+            />
+          )}
+        </svg>
+        <span className="text-[10px] tabular-nums">{percentage}</span>
       </button>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom" className="safe-bottom max-h-[70dvh] overflow-y-auto">
+        <SheetContent
+          side="bottom"
+          className="safe-bottom max-h-[70dvh] overflow-y-auto"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            triggerRef.current?.focus();
+          }}
+        >
           <SheetHeader>
             <SheetTitle>{t('usage.title')}</SheetTitle>
             <SheetDescription className="sr-only">{t('usage.title')}</SheetDescription>
           </SheetHeader>
-          <div className="space-y-4 pb-4">
+          <div className="space-y-4 px-4 pb-4">
             <div>
               <div className="mb-1 flex justify-between text-sm">
                 <span className="text-muted-foreground">{t('usage.context')}</span>
-                <span className="font-medium tabular-nums">{pct.toFixed(0)}%</span>
+                <span className="font-medium tabular-nums">{percentage}</span>
               </div>
               <div
                 className="h-2 overflow-hidden rounded-full"
@@ -72,9 +90,15 @@ export function UsageBar({ state }: { state: SessionState }) {
               >
                 <div
                   className="h-full rounded-full"
-                  style={{ width: `${pct}%`, background: usageColor(pct) }}
+                  style={{
+                    width: `${pct ?? 0}%`,
+                    background: pct === null ? 'transparent' : usageColor(pct),
+                  }}
                 />
               </div>
+              <p className="mt-2 text-right text-xs tabular-nums text-muted-foreground">
+                {fmtTokens(usage.used)} / {usage.size > 0 ? fmtTokens(usage.size) : '—'}
+              </p>
             </div>
 
             <dl className="grid grid-cols-3 gap-2 text-center">

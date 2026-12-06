@@ -44,11 +44,13 @@ export function ModelSheet({
   onOpenChange,
   option,
   sessionId,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   option: SessionConfigOption;
   sessionId: string;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const t = useT();
   const catalog = useStore((s) => s.catalog);
@@ -130,6 +132,7 @@ export function ModelSheet({
       <SheetContent
         side="bottom"
         panelSize="wide"
+        onCloseAutoFocus={onCloseAutoFocus}
         className="safe-x safe-bottom flex max-h-[85dvh] flex-col px-4 md:overflow-hidden"
       >
         <SheetHeader>
