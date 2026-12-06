@@ -111,11 +111,14 @@ export function applyEvent(state: SessionState, ev: SessionEvent, now = Date.now
         (item) => item.kind === 'subagent' && item.child.sessionId === ev.sessionId,
       );
       const prev = s.items[idx];
+      const child =
+        prev?.kind === 'subagent' ? prev.child : initialSessionState(ev.sessionId, s.cwd);
       const item: TranscriptItem = {
         kind: 'subagent',
         id: prev?.id ?? newId(),
         at: prev?.at ?? now,
-        child: prev?.kind === 'subagent' ? prev.child : initialSessionState(ev.sessionId, s.cwd),
+        child:
+          ev.activity?.state === 'idle' ? { ...child, items: finishStreaming(child.items) } : child,
         title: ev.title === undefined && prev?.kind === 'subagent' ? prev.title : ev.title,
         description:
           ev.description === undefined && prev?.kind === 'subagent'

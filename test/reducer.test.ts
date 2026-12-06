@@ -95,6 +95,38 @@ describe('shared reducer', () => {
     expect(s.turn).toBe('idle');
   });
 
+  it('keeps successive subagent replies separate after confirmed idle', () => {
+    let s = initialSessionState('s', '/tmp');
+    const activity = (state: string) => {
+      s = applyEvent(s, { type: 'subagent', sessionId: 'child', activity: { state } });
+    };
+    const reply = (text: string) => {
+      s = applyEvent(s, {
+        type: 'childEvent',
+        path: ['child'],
+        event: { type: 'agentChunk', text },
+      });
+    };
+
+    activity('running');
+    reply('First ');
+    activity('unknown');
+    reply('reply');
+    activity('idle');
+    activity('running');
+    reply('Second reply');
+
+    expect(s.items[0]).toMatchObject({
+      kind: 'subagent',
+      child: {
+        items: [
+          { kind: 'agent', text: 'First reply', streaming: false },
+          { kind: 'agent', text: 'Second reply', streaming: true },
+        ],
+      },
+    });
+  });
+
   it('creates and updates a tool call', () => {
     let s = initialSessionState('s', '/tmp');
     s = applyEvent(s, {
