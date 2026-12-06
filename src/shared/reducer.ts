@@ -10,7 +10,7 @@ export function initialSessionState(sessionId: string, cwd: string): SessionStat
     turn: 'idle',
     queue: [],
     items: [],
-    plan: [],
+    plans: [],
     commands: [],
     modes: [],
     configOptions: [],
@@ -98,9 +98,83 @@ export function applyEvent(state: SessionState, ev: SessionEvent, now = Date.now
       s.items = s.items.with(idx, next);
       return s;
     }
-    case 'plan':
-      s.plan = ev.entries;
+    case 'plan': {
+      const idx = s.plans.findIndex((plan) => plan.id === ev.plan.id);
+      s.plans = idx < 0 ? [...s.plans, ev.plan] : s.plans.with(idx, ev.plan);
       return s;
+    }
+    case 'planRemoved':
+      s.plans = s.plans.filter((plan) => plan.id !== ev.id);
+      return s;
+    case 'subagent': {
+      const idx = s.items.findIndex(
+        (item) => item.kind === 'subagent' && item.child.sessionId === ev.sessionId,
+      );
+      const prev = s.items[idx];
+      const child =
+        prev?.kind === 'subagent' ? prev.child : initialSessionState(ev.sessionId, s.cwd);
+      const item: TranscriptItem = {
+        kind: 'subagent',
+        id: prev?.id ?? newId(),
+        at: prev?.at ?? now,
+        child:
+          ev.activity?.state === 'idle' ? { ...child, items: finishStreaming(child.items) } : child,
+        title: ev.title === undefined && prev?.kind === 'subagent' ? prev.title : ev.title,
+        description:
+          ev.description === undefined && prev?.kind === 'subagent'
+            ? prev.description
+            : ev.description,
+        activity:
+          ev.activity === undefined && prev?.kind === 'subagent' ? prev.activity : ev.activity,
+      };
+      s.items = idx < 0 ? [...finishStreaming(s.items), item] : s.items.with(idx, item);
+      return s;
+    }
+    case 'childEvent': {
+      const [sessionId, ...rest] = ev.path;
+      const idx = s.items.findIndex(
+        (item) => item.kind === 'subagent' && item.child.sessionId === sessionId,
+      );
+      const item = s.items[idx];
+      if (item?.kind === 'subagent') {
+        const child = applyEvent(item.child, rest.length ? { ...ev, path: rest } : ev.event, now);
+        s.items = s.items.with(idx, { ...item, child });
+      }
+      return s;
+    }
+    case 'sessionMessage':
+    case 'sessionMessageChunk': {
+      const id = `message:${ev.messageId}`;
+      const idx = s.items.findIndex((item) => item.kind === 'sessionMessage' && item.id === id);
+      const prev = s.items[idx];
+      const existing = prev?.kind === 'sessionMessage' ? prev : undefined;
+      const blocks = existing?.blocks ?? [];
+      const last = blocks.at(-1);
+      const appended =
+        ev.type === 'sessionMessageChunk'
+          ? last?.type === 'text' && ev.block.type === 'text'
+            ? [...blocks.slice(0, -1), { ...last, text: last.text + ev.block.text }]
+            : [...blocks, ev.block]
+          : ev.blocks === undefined
+            ? blocks
+            : (ev.blocks ?? []);
+      const item: TranscriptItem = {
+        kind: 'sessionMessage',
+        id,
+        at: existing?.at ?? now,
+        blocks: appended,
+        senderSessionId:
+          ev.type === 'sessionMessage' && ev.senderSessionId !== undefined
+            ? ev.senderSessionId
+            : existing?.senderSessionId,
+        recipientSessionId:
+          ev.type === 'sessionMessage' && ev.recipientSessionId !== undefined
+            ? ev.recipientSessionId
+            : existing?.recipientSessionId,
+      };
+      s.items = idx < 0 ? [...finishStreaming(s.items), item] : s.items.with(idx, item);
+      return s;
+    }
     case 'commands':
       s.commands = ev.commands;
       return s;
@@ -164,7 +238,7 @@ export function applyEvent(state: SessionState, ev: SessionEvent, now = Date.now
       s.loading = ev.loading;
       if (ev.loading) {
         s.items = [];
-        s.plan = [];
+        s.plans = [];
         s.turnStats = [];
       } else {
         s.items = finishStreaming(s.items);
