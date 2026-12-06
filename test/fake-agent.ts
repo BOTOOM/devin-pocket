@@ -864,6 +864,16 @@ const agent: Agent = {
       for (let i = 0; i < 150 && !cancelled; i++) await sleep(FAST ? 40 : 100);
       return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
     }
+    if (ptext === 'THINK_HOLD') {
+      await update({
+        sessionUpdate: 'agent_thought_chunk',
+        content: text('Pondering deeply.'),
+      });
+      for (let i = 0; i < 150 && !cancelled; i++) await sleep(FAST ? 40 : 100);
+      if (cancelled) return { stopReason: 'cancelled' };
+      await update({ sessionUpdate: 'agent_message_chunk', content: text('Done thinking.') });
+      return { stopReason: 'end_turn' };
+    }
     if (ptext.startsWith('STEER_SLOW_')) {
       // Holds the prompt response like a long merged turn, so tests can prove
       // the send-now ack is emitted at dispatch instead of at turn end.

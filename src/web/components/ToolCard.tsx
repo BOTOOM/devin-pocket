@@ -12,7 +12,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useT } from '@/i18n';
@@ -48,8 +48,10 @@ export const ToolCard = memo(function ToolCard({ item, cwd }: { item: ToolItem; 
   const t = useT();
   const Icon = ICONS[item.toolKind] ?? Wrench;
   const done = item.status === 'completed' || item.status === 'failed';
-  // Completed execute tools collapse by default; everything else open.
-  const [open, setOpen] = useState(!(item.toolKind === 'execute' && done));
+  const [open, setOpen] = useState(!done);
+  useEffect(() => {
+    if (done) setOpen(false);
+  }, [done]);
   const diffs = item.content.filter((c) => c.type === 'diff');
   const texts = item.content.filter((c) => c.type === 'content' && c.content?.type === 'text');
   const hasBody =

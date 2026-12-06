@@ -64,8 +64,11 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByText(/asks permission/i)).toBeVisible({ timeout: 20_000 });
     await shot('permission');
     await page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(page.getByText('Done — ./src has 3 entries.')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('working-section').last().click();
     const edit = page.getByRole('button', { name: /Edit src\/index.ts/ });
     await expect(edit).toBeVisible({ timeout: 20_000 });
+    await edit.click();
     await expect(page.getByText('const a = 2;')).toBeVisible();
     await shot('diff');
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible({
