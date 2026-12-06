@@ -1,4 +1,4 @@
-import type { SessionState } from '@shared/protocol';
+import type { ConversationStep, RevertPreview, SessionState, StepAction } from '@shared/protocol';
 import {
   Loader2,
   Lock,
@@ -9,12 +9,14 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { Composer } from '@/components/Composer';
 import { ElicitationSheet } from '@/components/ElicitationSheet';
 import { SessionList } from '@/components/Home';
 import { PermissionSheet } from '@/components/PermissionSheet';
 import { PlanControl, PlanPanel } from '@/components/PlanPanel';
 import { RenameDialog } from '@/components/RenameDialog';
+import { StepPickerSheet } from '@/components/StepPickerSheet';
 import { Transcript } from '@/components/Transcript';
 import { Button } from '@/components/ui/button';
 import {
@@ -93,8 +95,42 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
   const [delOpen, setDelOpen] = useState(false);
   const [asideOpen, setAsideOpen] = useState(false);
   const [asideQuestion, setAsideQuestion] = useState('');
+  const [stepAction, setStepAction] = useState<StepAction | null>(null);
+  const [directRevert, setDirectRevert] = useState<{
+    step: ConversationStep;
+    preview: Promise<RevertPreview>;
+  }>();
+  const [forking, setForking] = useState(false);
+  const stepPicker =
+    agent.phase === 'ready' && agentInfo?.caps.stepPicker && state && !state.loading;
 
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const actOnMessage = async (action: StepAction, step: ConversationStep) => {
+    if (action === 'revert') {
+      const preview = send({
+        type: 'steps.preview',
+        sessionId,
+        stepId: step.id,
+      }) as Promise<RevertPreview>;
+      void preview.catch(() => {});
+      setDirectRevert({ step, preview });
+      return;
+    }
+    setForking(true);
+    try {
+      const { sessionId: forkId } = (await send({
+        type: 'steps.fork',
+        sessionId,
+        stepId: step.id,
+      })) as { sessionId: string };
+      navigate({ name: 'chat', sessionId: forkId });
+    } catch (e) {
+      toast.error(`${t('steps.error')} ${(e as Error).message}`);
+    } finally {
+      setForking(false);
+    }
+  };
 
   // Open the session if the server has it listed but not loaded (e.g. deep link).
   const openSent = useRef<string | null>(null);
@@ -259,7 +295,14 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
                 <p className="text-sm text-muted-foreground">{t('chat.emptyHint')}</p>
               </div>
             ) : (
-              <Transcript key={sessionId} state={state} scroller={scrollRef} />
+              <Transcript
+                key={sessionId}
+                state={state}
+                scroller={scrollRef}
+                stepPicker={Boolean(stepPicker)}
+                stepPending={forking}
+                onStepAction={actOnMessage}
+              />
             )}
           </div>
         </div>
@@ -337,6 +380,7 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
             sessionId={sessionId}
             state={state}
             agentReady={agent.phase === 'ready'}
+            onStepAction={stepPicker ? setStepAction : undefined}
             planControl={
               plans.length > 0 ? (
                 <PlanControl
@@ -376,6 +420,17 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
 
         {permission && <PermissionSheet key={permission.request.requestId} {...permission} />}
         {elicitation && <ElicitationSheet key={elicitation.request.requestId} {...elicitation} />}
+        {(stepAction || directRevert) && (
+          <StepPickerSheet
+            sessionId={sessionId}
+            action={stepAction ?? 'revert'}
+            directRevert={directRevert}
+            onClose={() => {
+              setStepAction(null);
+              setDirectRevert(undefined);
+            }}
+          />
+        )}
 
         {!desktop && (
           <Sheet open={panelOpen} onOpenChange={setPanelOpen}>

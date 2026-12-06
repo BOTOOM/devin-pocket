@@ -130,6 +130,7 @@ export interface AgentInfo {
     midTurnPrompts: boolean;
     /** side-chain support for /btw (client must declare it too) */
     chains: boolean;
+    stepPicker: boolean;
     /** session/list accepts `_meta["cognition.ai/content"]` search */
     contentSearch: boolean;
     /** session/list accepts `_meta["cognition.ai/sortDirection"]` */
@@ -175,7 +176,7 @@ export interface SessionSummary {
 export type TurnPhase = 'idle' | 'working' | 'awaitingPermission' | 'cancelling';
 
 export type TranscriptItem =
-  | { kind: 'user'; id: string; blocks: ContentBlock[]; at: number }
+  | { kind: 'user'; id: string; userMessageId?: string; blocks: ContentBlock[]; at: number }
   | { kind: 'agent'; id: string; text: string; streaming: boolean; at: number }
   | { kind: 'thought'; id: string; text: string; streaming: boolean; at: number }
   | {
@@ -333,7 +334,9 @@ export interface SessionState {
 // ---------------------------------------------------------------------------
 
 export type SessionEvent =
-  | { type: 'userChunk'; block: ContentBlock }
+  | { type: 'userChunk'; block: ContentBlock; userMessageId?: string }
+  | { type: 'userPrompt'; id: string; blocks: ContentBlock[] }
+  | { type: 'userMessageIdentified'; id: string; userMessageId: string }
   | { type: 'agentChunk'; text: string; at?: number }
   | { type: 'thoughtChunk'; text: string; at?: number }
   | {
@@ -529,6 +532,24 @@ export type ServerMessage =
   | { type: 'ack'; id: string; ok: true; result?: unknown }
   | { type: 'ack'; id: string; ok: false; error: string; code?: ErrorCode };
 
+export type StepAction = 'fork' | 'revert';
+
+export interface ConversationStep {
+  id: string;
+  userMessageId?: string;
+  stepNumber: number;
+  summary: string;
+  fork: boolean;
+  revert: boolean;
+}
+
+export interface RevertPreview {
+  previewId: string;
+  fileActions: { path: string; type: 'restore' | 'delete' | 'recreate' }[];
+  warnings: string[];
+  conflicts: string[];
+}
+
 export type ClientCommand =
   | { type: 'auth.login'; methodId: string }
   | { type: 'auth.logout' }
@@ -540,6 +561,10 @@ export type ClientCommand =
   | { type: 'session.forceClose'; sessionId: string }
   | { type: 'session.delete'; sessionId: string; cwd: string }
   | { type: 'session.rename'; sessionId: string; title: string }
+  | { type: 'steps.list'; sessionId: string }
+  | { type: 'steps.fork'; sessionId: string; stepId: string }
+  | { type: 'steps.preview'; sessionId: string; stepId: string }
+  | { type: 'steps.revert'; sessionId: string; previewId: string }
   | { type: 'prompt'; sessionId: string; blocks: ContentBlock[] }
   | { type: 'prompt.enqueue'; sessionId: string; blocks: ContentBlock[] }
   | { type: 'prompt.update'; sessionId: string; id: string; blocks: ContentBlock[] }

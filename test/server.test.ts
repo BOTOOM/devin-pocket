@@ -18,7 +18,13 @@ import {
   MAX_WS_PAYLOAD_BYTES,
 } from '../src/shared/attachments.js';
 import { estimateCost } from '../src/shared/cost.js';
-import type { ClientEnvelope, ServerMessage } from '../src/shared/protocol.js';
+import type {
+  ClientEnvelope,
+  ConversationStep,
+  RevertPreview,
+  ServerMessage,
+  SessionState,
+} from '../src/shared/protocol.js';
 
 // Isolated XDG dirs per run so nothing touches ~/.local/state.
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'devin-pocket-test-'));
@@ -379,6 +385,34 @@ describe('ACP reconnect', () => {
           [sid, process.cwd()],
         ]);
         expect(resume).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('replays a rewound session rather than resuming its stale transcript', async () => {
+    vi.stubEnv('FAKE_AGENT_RESUME', '1');
+    try {
+      await withAgent(async (h) => {
+        const { sessionId, cwd } = await h.sessions.create(process.cwd());
+        expect(h.agent.agentInfo?.caps.resumeSession).toBe(true);
+        const load = vi.spyOn(h.agent, 'loadSession');
+        const resume = vi.spyOn(h.agent, 'resumeSession');
+        for (const summary of ['keep', 'remove']) {
+          await h.sessions.prompt(sessionId, [{ type: 'text', text: `STEP_FIXTURE ${summary}` }]);
+        }
+        const [, target] = await h.sessions.listSteps(sessionId);
+        if (!target) throw new Error('missing step to rewind');
+        const { previewId } = await h.sessions.previewRevert(sessionId, target.id);
+
+        await expect(h.sessions.revertStep(sessionId, previewId)).resolves.toEqual({ issues: [] });
+        expect(load.mock.calls).toEqual([[sessionId, cwd]]);
+        expect(resume).not.toHaveBeenCalled();
+        const state = h.sessions.openStates().find((entry) => entry.sessionId === sessionId);
+        expect(state?.items.filter((item) => item.kind === 'agent')).toMatchObject([
+          { text: 'Done: keep' },
+        ]);
       });
     } finally {
       vi.unstubAllEnvs();
@@ -788,6 +822,124 @@ describe('devin-pocket server', () => {
       20_000,
     );
     c.ws.close();
+  });
+
+  it('negotiates steps and forks or previews and rewinds authoritative history', async () => {
+    const c = wsClient(h.port);
+    try {
+      await c.waitFor((m) => m.type === 'hello');
+      expect(h.agent.agentInfo?.caps.stepPicker).toBe(true);
+      let requestId = 0;
+      const request = async (command: ClientEnvelope['cmd']) => {
+        const id = `steps-${++requestId}`;
+        c.send(command, id);
+        const ack = await c.waitFor((m) => m.type === 'ack' && m.id === id);
+        if (ack.type !== 'ack') throw new Error('bad acknowledgment');
+        return ack;
+      };
+      const ok = async (command: ClientEnvelope['cmd']) => {
+        const ack = await request(command);
+        if (!ack.ok) throw new Error(ack.error);
+        return ack.result;
+      };
+      const { sessionId } = (await ok({ type: 'session.new', cwd: process.cwd() })) as SessionState;
+      const list = () => ok({ type: 'steps.list', sessionId }) as Promise<ConversationStep[]>;
+      expect(await list()).toEqual([]);
+      for (const summary of ['prepare', 'edit', 'conflict']) {
+        await ok({
+          type: 'prompt',
+          sessionId,
+          blocks: [{ type: 'text', text: `STEP_FIXTURE ${summary}` }],
+        });
+        if (summary === 'prepare') {
+          await ok({ type: 'aside.ask', sessionId, question: 'What did we prepare?' });
+          await c.waitFor(
+            (m) =>
+              m.type === 'session.event' &&
+              m.sessionId === sessionId &&
+              m.event.type === 'asideEnded',
+          );
+        }
+      }
+      const [prepare, edit, conflict] = await list();
+      if (!prepare || !edit || !conflict) throw new Error('expected three steps');
+      const messageIds = (id: string) =>
+        h.sessions
+          .openStates()
+          .find((s) => s.sessionId === id)
+          ?.items.filter((item) => item.kind === 'user')
+          .map((item) => item.userMessageId);
+      const ids = [prepare, edit, conflict].map((step) => step.userMessageId);
+      expect(ids).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
+      expect(messageIds(sessionId)).toEqual(ids);
+      expect([prepare, edit, conflict].map((step) => [step.stepNumber, step.summary])).toEqual([
+        [1, 'prepare'],
+        [2, 'edit'],
+        [3, 'conflict'],
+      ]);
+
+      const missing = await request({ type: 'steps.fork', sessionId, stepId: 'stale' });
+      expect(missing).toMatchObject({ ok: false, error: 'step is no longer available to fork' });
+      const fork = (await ok({ type: 'steps.fork', sessionId, stepId: prepare.id })) as {
+        sessionId: string;
+      };
+      expect(fork.sessionId).not.toBe(sessionId);
+      expect(await ok({ type: 'steps.list', sessionId: fork.sessionId })).toEqual([prepare]);
+      expect(messageIds(fork.sessionId)).toEqual([prepare.userMessageId]);
+      expect(await list()).toEqual([prepare, edit, conflict]);
+
+      const preview = (stepId: string) =>
+        ok({ type: 'steps.preview', sessionId, stepId }) as Promise<RevertPreview>;
+      const blocked = await preview(conflict.id);
+      expect(blocked.conflicts).toEqual(['File changed after the step']);
+      expect(
+        await request({ type: 'steps.revert', sessionId, previewId: blocked.previewId }),
+      ).toMatchObject({ ok: false });
+      const pending = await preview(edit.id);
+      expect(pending.fileActions).toEqual([{ path: 'src/index.ts', type: 'restore' }]);
+      expect(pending.warnings).toEqual(['External action cannot be undone']);
+      expect(await list()).toEqual([prepare, edit, conflict]);
+      const before = h.sessions.openStates().find((s) => s.sessionId === sessionId);
+      if (!before) throw new Error('session missing before revert');
+      expect(before.aside).toMatchObject({
+        question: 'What did we prepare?',
+        answer: 'Side answer: What did we prepare?',
+        status: 'done',
+      });
+      expect(await ok({ type: 'steps.revert', sessionId, previewId: pending.previewId })).toEqual({
+        issues: [],
+      });
+      const after = h.sessions.openStates().find((s) => s.sessionId === sessionId);
+      if (!after) throw new Error('session missing after revert');
+      expect(after.aside).toEqual(before.aside);
+      expect(after.seq).toBeGreaterThan(before.seq);
+      expect(after.items.filter((i) => i.kind === 'agent')).toMatchObject([
+        { text: 'Done: prepare' },
+      ]);
+      expect(await list()).toEqual([prepare]);
+      expect(messageIds(sessionId)).toEqual([prepare.userMessageId]);
+      expect(
+        await request({ type: 'steps.revert', sessionId, previewId: pending.previewId }),
+      ).toMatchObject({ ok: false });
+    } finally {
+      c.ws.close();
+    }
+  });
+
+  it('does not dispatch step RPCs to an agent that omits the capability', async () => {
+    process.env.FAKE_AGENT_NO_STEP_PICKER = '1';
+    const legacy = await boot().finally(() => {
+      delete process.env.FAKE_AGENT_NO_STEP_PICKER;
+    });
+    try {
+      expect(legacy.agent.agentInfo?.caps.stepPicker).toBe(false);
+      const session = await legacy.sessions.create(process.cwd());
+      await expect(legacy.sessions.listSteps(session.sessionId)).rejects.toThrow(
+        'step picker is not supported',
+      );
+    } finally {
+      await legacy.stop();
+    }
   });
 
   it('sends queued messages in order after the active turn finishes', async () => {

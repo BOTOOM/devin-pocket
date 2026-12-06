@@ -1,5 +1,20 @@
-import type { ContentBlock, SessionState, TranscriptItem } from '@shared/protocol';
-import { ArrowDown, Bot, ChevronRight, Loader2, Wrench } from 'lucide-react';
+import type {
+  ContentBlock,
+  ConversationStep,
+  SessionState,
+  StepAction,
+  TranscriptItem,
+} from '@shared/protocol';
+import {
+  ArrowDown,
+  Bot,
+  ChevronRight,
+  Copy,
+  GitFork,
+  Loader2,
+  RotateCcw,
+  Wrench,
+} from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -9,6 +24,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { toast } from 'sonner';
 import { PlanPanel } from '@/components/PlanPanel';
 import { ToolCard } from '@/components/ToolCard';
 import { Button } from '@/components/ui/button';
@@ -16,6 +32,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { useT } from '@/i18n';
 import { Markdown } from '@/lib/markdown';
 import { visibleSegments, type WorkItem } from '@/lib/work-groups';
+import { send } from '@/lib/ws';
 import { useStore } from '@/store';
 
 const PAGE = 60;
@@ -23,14 +40,24 @@ const PAGE = 60;
 export function Transcript({
   state,
   scroller,
+  stepPicker,
+  stepPending,
+  onStepAction,
 }: {
   state: SessionState;
   scroller: RefObject<HTMLDivElement | null>;
+  stepPicker: boolean;
+  stepPending: boolean;
+  onStepAction: (action: StepAction, step: ConversationStep) => void;
 }) {
   const t = useT();
   const showThoughts = useStore((s) => s.prefs.showThoughts);
   const [follow, setFollow] = useState(true);
   const [limit, setLimit] = useState(PAGE);
+  const [stepLookup, setStepLookup] = useState<{
+    items: SessionState['items'];
+    matches: Map<string, ConversationStep>;
+  }>();
   const anchorRef = useRef<{ height: number; top: number } | null>(null);
   const hiddenRef = useRef(0);
 
@@ -42,6 +69,35 @@ export function Transcript({
   const segments = visibleSegments(items, limit);
   const lastSegment = segments.at(-1);
   const working = state.turn === 'working' || state.turn === 'awaitingPermission';
+  const stepBusy = state.turn !== 'idle' || state.aside?.status === 'working' || stepPending;
+  const hasMessageIds = items.some((item) => item.kind === 'user' && item.userMessageId);
+  const { sessionId } = state;
+
+  useEffect(() => {
+    if (!stepPicker || stepBusy || !hasMessageIds) return;
+    let active = true;
+    send({ type: 'steps.list', sessionId })
+      .then((result) => {
+        if (!active) return;
+        const matches = new Map<string, ConversationStep>();
+        const seen = new Set<string>();
+        for (const step of result as ConversationStep[]) {
+          if (!step.userMessageId) continue;
+          if (seen.has(step.userMessageId)) matches.delete(step.userMessageId);
+          else matches.set(step.userMessageId, step);
+          seen.add(step.userMessageId);
+        }
+        setStepLookup({ items, matches });
+      })
+      .catch(() => {
+        if (active) setStepLookup(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [stepPicker, stepBusy, hasMessageIds, sessionId, items]);
+  const messageSteps =
+    stepPicker && (stepBusy || stepLookup?.items === items) ? stepLookup?.matches : undefined;
 
   const expand = () => {
     const el = scroller.current;
@@ -93,7 +149,18 @@ export function Transcript({
         )}
         {segments.map((segment) =>
           segment.type === 'item' ? (
-            <Item key={segment.item.id} item={segment.item} sessionId={state.sessionId} />
+            <Item
+              key={segment.item.id}
+              item={segment.item}
+              sessionId={sessionId}
+              step={
+                segment.item.kind === 'user' && segment.item.userMessageId
+                  ? messageSteps?.get(segment.item.userMessageId)
+                  : undefined
+              }
+              stepBusy={stepBusy}
+              onStepAction={onStepAction}
+            />
           ) : (
             <WorkingSection
               key={segment.key}
@@ -203,18 +270,35 @@ function ThoughtItem({
 const Item = memo(function Item({
   item,
   sessionId,
+  step,
+  stepBusy = false,
+  onStepAction,
 }: {
   item: Exclude<TranscriptItem, WorkItem>;
   sessionId: string;
+  step?: ConversationStep;
+  stepBusy?: boolean;
+  onStepAction?: (action: StepAction, step: ConversationStep) => void;
 }) {
   switch (item.kind) {
     case 'user':
       return (
-        <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-primary-foreground">
-          {item.blocks.map((b, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: blocks are an ordered message
-            <UserBlock key={i} block={b} />
-          ))}
+        <div
+          data-testid="user-message"
+          className="group ml-auto flex max-w-[85%] flex-col items-end"
+        >
+          <div className="w-full rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-primary-foreground">
+            {item.blocks.map((b, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: blocks are an ordered message
+              <UserBlock key={i} block={b} />
+            ))}
+          </div>
+          <MessageActions
+            blocks={item.blocks}
+            step={step}
+            stepBusy={stepBusy}
+            onStepAction={onStepAction}
+          />
         </div>
       );
     case 'agent':
@@ -243,6 +327,104 @@ const Item = memo(function Item({
       );
   }
 });
+
+function copyableMessageText(blocks: ContentBlock[]): string {
+  const parts: string[] = [];
+  let text = '';
+  for (const block of blocks) {
+    if (block.type === 'text') {
+      text += block.text;
+    } else {
+      if (text) parts.push(text);
+      text = '';
+      if (block.type === 'resource_link') parts.push(`@${block.name ?? block.uri}`);
+      if (block.type === 'resource' && 'text' in block.resource) parts.push(block.resource.text);
+    }
+  }
+  if (text) parts.push(text);
+  return parts.join('\n');
+}
+
+function MessageActions({
+  blocks,
+  step,
+  stepBusy,
+  onStepAction,
+}: {
+  blocks: ContentBlock[];
+  step?: ConversationStep;
+  stepBusy: boolean;
+  onStepAction?: (action: StepAction, step: ConversationStep) => void;
+}) {
+  const t = useT();
+  const value = copyableMessageText(blocks);
+  const canCopy = value.trim().length > 0;
+  if (!canCopy && (!onStepAction || !(step?.fork || step?.revert))) return null;
+
+  const copy = async () => {
+    try {
+      if (navigator.clipboard) await navigator.clipboard.writeText(value);
+      else {
+        const input = document.createElement('textarea');
+        input.value = value;
+        input.readOnly = true;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        const focused = document.activeElement;
+        document.body.append(input);
+        try {
+          input.select();
+          if (!document.execCommand('copy')) throw new Error('copy failed');
+        } finally {
+          input.remove();
+          if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+        }
+      }
+      toast.success(t('common.copied'));
+    } catch {
+      toast.error(t('chat.copyMessageError'));
+    }
+  };
+  const style = 'size-7 rounded-sm [@media(pointer:coarse)]:w-9';
+  return (
+    <div className="flex text-muted-foreground opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-active:opacity-100">
+      {canCopy && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={style}
+          aria-label={t('chat.copyMessage')}
+          title={t('chat.copyMessage')}
+          onClick={() => void copy()}
+        >
+          <Copy className="size-3.5" aria-hidden="true" />
+        </Button>
+      )}
+      {step &&
+        onStepAction &&
+        (['fork', 'revert'] as const)
+          .filter((action) => step[action])
+          .map((action) => {
+            const label = t(action === 'fork' ? 'chat.forkMessage' : 'chat.revertMessage');
+            const Icon = action === 'fork' ? GitFork : RotateCcw;
+            return (
+              <Button
+                key={action}
+                variant="ghost"
+                size="icon"
+                className={style}
+                aria-label={label}
+                title={label}
+                disabled={stepBusy}
+                onClick={() => onStepAction(action, step)}
+              >
+                <Icon className="size-3.5" aria-hidden="true" />
+              </Button>
+            );
+          })}
+    </div>
+  );
+}
 
 function SubagentCard({ item }: { item: Extract<TranscriptItem, { kind: 'subagent' }> }) {
   const t = useT();

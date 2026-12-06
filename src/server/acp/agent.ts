@@ -39,6 +39,7 @@ import { requireNativeExecutable, resolveBin } from '../commands.js';
 import { type Logger, redact, type StderrSink } from '../log.js';
 import { VERSION } from '../paths.js';
 import { parseBillingInfo } from './billing.js';
+import { forkResult, parseSteps, previewResult, revertResult, type StepTarget } from './steps.js';
 
 export { resolveBin, splitCommand };
 
@@ -260,6 +261,7 @@ export class AgentProcess {
           ] === true,
         midTurnPrompts: meta['cognition.ai/midTurnPrompts'] === true,
         chains: meta['cognition.ai/chains'] === true,
+        stepPicker: meta['cognition.ai/revert'] === true,
         contentSearch: meta['cognition.ai/sessionListContentSearch'] === true,
         sortDirection: meta['cognition.ai/sessionListSortDirection'] === true,
         multiRoot:
@@ -425,6 +427,7 @@ export class AgentProcess {
             'cognition.ai/midTurnPrompts': true, // steering: prompt during a turn
             'cognition.ai/queuedMessages': true,
             'cognition.ai/chains': true, // side-chains; required for /btw
+            'cognition.ai/revert': true,
           },
         },
         clientInfo: { name: 'devin-pocket', title: 'Devin Pocket', version: VERSION },
@@ -532,6 +535,31 @@ export class AgentProcess {
 
   async resumeSession(sessionId: string, cwd: string): Promise<ResumeSessionResponse> {
     return this.c.resumeSession({ sessionId, cwd, mcpServers: [] });
+  }
+
+  async listSteps(sessionId: string) {
+    return parseSteps(
+      await this.c.extMethod('_cognition.ai/revert/listSteps', { sessionId }),
+      this.init?.agentCapabilities?._meta?.['cognition.ai/revertByUserMessageId'] === true,
+    );
+  }
+
+  async forkStep(sessionId: string, target: StepTarget): Promise<string> {
+    const res = await this.c.extMethod('_cognition.ai/revert/forkFromStep', {
+      sessionId,
+      ...target,
+    });
+    return forkResult.parse(res).forkedSessionId;
+  }
+
+  async previewRevert(sessionId: string, target: StepTarget) {
+    const res = await this.c.extMethod('_cognition.ai/revert/preview', { sessionId, ...target });
+    return previewResult.parse(res);
+  }
+
+  async revertStep(sessionId: string, target: StepTarget) {
+    const res = await this.c.extMethod('_cognition.ai/revert/execute', { sessionId, ...target });
+    return revertResult.safeParse(res);
   }
 
   async listSessions(cwd?: string, content?: string): Promise<SessionInfo[]> {

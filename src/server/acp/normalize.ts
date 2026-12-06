@@ -42,11 +42,28 @@ function metaAt(u: { _meta?: unknown }): number | undefined {
   return undefined;
 }
 
+export function userMessageIdOf(update: {
+  messageId?: unknown;
+  _meta?: Record<string, unknown> | null;
+}): string | undefined {
+  const id = update._meta?.['cognition.ai/userMessageId'];
+  if (typeof id === 'string' && id) return id;
+  return typeof update.messageId === 'string' && update.messageId ? update.messageId : undefined;
+}
+
 /** Map one ACP SessionUpdate to zero+ SessionEvents. Unknown variants → []. */
 export function normalizeUpdate(update: SessionUpdate): SessionEvent[] {
   switch (update.sessionUpdate) {
-    case 'user_message_chunk':
-      return [{ type: 'userChunk', block: update.content }];
+    case 'user_message_chunk': {
+      const id = userMessageIdOf(update);
+      return [
+        {
+          type: 'userChunk',
+          block: update.content,
+          ...(id ? { userMessageId: id } : {}),
+        },
+      ];
+    }
     case 'agent_message_chunk': {
       const b: ContentBlock = update.content;
       if (b.type === 'text') return [{ type: 'agentChunk', text: b.text, at: metaAt(update) }];

@@ -52,6 +52,9 @@ const Envelope = z.object({
   id: z.string(),
   cmd: z.object({ type: z.string() }).passthrough(),
 });
+const StepSession = z.object({ sessionId: z.string().min(1) });
+const StepSelection = StepSession.extend({ stepId: z.string().min(1) });
+const StepConfirmation = StepSession.extend({ previewId: z.uuid() });
 
 function validatePromptImages(blocks: ContentBlock[]): void {
   let count = 0;
@@ -406,6 +409,26 @@ export class PocketServer {
         case 'session.rename': {
           await sessions.rename(cmd.sessionId, cmd.title);
           this.ack(ws, env.id, true);
+          break;
+        }
+        case 'steps.list': {
+          const { sessionId } = StepSession.parse(cmd);
+          this.ack(ws, env.id, true, await sessions.listSteps(sessionId));
+          break;
+        }
+        case 'steps.fork': {
+          const { sessionId, stepId } = StepSelection.parse(cmd);
+          this.ack(ws, env.id, true, await sessions.forkStep(sessionId, stepId));
+          break;
+        }
+        case 'steps.preview': {
+          const { sessionId, stepId } = StepSelection.parse(cmd);
+          this.ack(ws, env.id, true, await sessions.previewRevert(sessionId, stepId));
+          break;
+        }
+        case 'steps.revert': {
+          const { sessionId, previewId } = StepConfirmation.parse(cmd);
+          this.ack(ws, env.id, true, await sessions.revertStep(sessionId, previewId));
           break;
         }
         case 'prompt': {
