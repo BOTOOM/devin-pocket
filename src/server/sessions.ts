@@ -83,6 +83,7 @@ function saveTitle(sessionId: string, title: string): void {
 
 export class SessionManager {
   private sessions = new Map<string, SessionState>();
+  private subagentParents = new Map<string, string>();
   private listeners = new Set<Send>();
   private permissions = new Map<string, PendingPermission>();
   private elicitations = new Map<string, PendingElicitation>();
@@ -98,7 +99,13 @@ export class SessionManager {
   private needsReplay = new Set<string>();
   private loadStats = new Map<
     string,
-    { updates: number; events: number; pipelineMs: number; staged?: SessionState }
+    {
+      updates: number;
+      events: number;
+      pipelineMs: number;
+      staged?: SessionState;
+      addedSubagents: Set<string>;
+    }
   >();
   private closing = new Map<string, Promise<void>>();
   /** sessionId → in-flight open() so concurrent requests share one replay */
@@ -133,25 +140,18 @@ export class SessionManager {
         }
         // the ACP connection is gone — pending permission RPCs would hang forever
         this.attached.clear();
-        this.cancelAllPermissions();
-        this.cancelAllElicitations();
+        this.cancelPendingRequests(() => true);
+        this.subagentParents.clear();
       }
     });
   }
 
-  private cancelAllPermissions(): void {
+  private cancelPendingRequests(matches: (sessionId: string) => boolean): void {
     for (const [id, p] of this.permissions) {
-      this.permissions.delete(id);
-      p.resolve({ outcome: { outcome: 'cancelled' } });
-      this.emitEvent(p.sessionId, { type: 'permissionResolved', requestId: id });
+      if (matches(p.sessionId)) this.respondPermission(id, { kind: 'cancelled' });
     }
-  }
-
-  private cancelAllElicitations(): void {
     for (const [id, p] of this.elicitations) {
-      this.elicitations.delete(id);
-      p.resolve({ action: 'cancel' });
-      this.emitEvent(p.sessionId, { type: 'elicitationResolved', requestId: id });
+      if (matches(p.sessionId)) this.respondElicitation(id, { action: 'cancel' });
     }
   }
 
@@ -165,14 +165,16 @@ export class SessionManager {
   }
 
   private emitEvent(sessionId: string, ev: SessionEvent): void {
-    const s = this.sessions.get(sessionId);
+    const { root, path } = this.sessionRoute(sessionId);
+    const s = this.sessions.get(root);
     if (!s) return;
-    const next = applyEvent(s, ev);
-    this.sessions.set(sessionId, next);
+    const event: SessionEvent = path.length ? { type: 'childEvent', path, event: ev } : ev;
+    const next = applyEvent(s, event);
+    this.sessions.set(root, next);
     // During a session/load replay thousands of updates would each become a WS
     // message; clients only need the `loading` flag and the final snapshot.
     if (!s.loading || ev.type === 'loading') {
-      this.emit({ type: 'session.event', sessionId, seq: next.seq, event: ev });
+      this.emit({ type: 'session.event', sessionId: root, seq: next.seq, event });
     }
   }
 
@@ -185,23 +187,47 @@ export class SessionManager {
     return s;
   }
 
+  isSubagent(sessionId: string): boolean {
+    return this.subagentParents.has(sessionId);
+  }
+
+  private sessionRoute(sessionId: string): { root: string; path: string[] } {
+    const path: string[] = [];
+    let root = sessionId;
+    for (
+      let parent = this.subagentParents.get(root);
+      parent;
+      parent = this.subagentParents.get(root)
+    ) {
+      path.unshift(root);
+      root = parent;
+    }
+    return { root, path };
+  }
+
+  private restoreSubagentRoutes(state: SessionState): void {
+    for (const item of state.items) {
+      if (item.kind !== 'subagent') continue;
+      const owner = this.subagentParents.get(item.child.sessionId);
+      if (owner && owner !== state.sessionId) continue;
+      this.subagentParents.set(item.child.sessionId, state.sessionId);
+      this.restoreSubagentRoutes(item.child);
+    }
+  }
+
   /** Feed an ACP notification into the matching session state. */
   handleNotification(n: SessionNotification): void {
     const sid = n.sessionId;
-    const stat = this.loadStats.get(sid);
+    const { root, path } = this.sessionRoute(sid);
+    if (!this.sessions.has(root)) return;
+    const stat = this.loadStats.get(root);
     if (stat) stat.updates++;
-    if (stat?.staged) {
-      const events = normalizeUpdate(n.update);
-      stat.events += events.length;
-      const t0 = performance.now();
-      for (const ev of events) stat.staged = applyEvent(stat.staged, ev);
-      stat.pipelineMs += performance.now() - t0;
-      return;
-    }
     const channel = n.update._meta?.['cognition.ai/channel'] ?? n._meta?.['cognition.ai/channel'];
     const instant = n.update._meta?.['cognition.ai/instant'] === true;
     const isAside =
-      this.sideActive.has(sid) && (channel === 'btw' || instant || !this.active.has(sid));
+      !stat?.staged &&
+      this.sideActive.has(sid) &&
+      (channel === 'btw' || instant || !this.active.has(sid));
     if (
       isAside &&
       n.update.sessionUpdate === 'agent_message_chunk' &&
@@ -210,11 +236,15 @@ export class SessionManager {
       this.emitEvent(sid, { type: 'asideChunk', text: n.update.content.text });
       return;
     }
-    if (n.update.sessionUpdate === 'user_message_chunk' && this.sideActive.has(sid)) {
+    if (
+      !stat?.staged &&
+      n.update.sessionUpdate === 'user_message_chunk' &&
+      this.sideActive.has(sid)
+    ) {
       const block = n.update.content;
       if (channel === 'btw' || (block.type === 'text' && block.text.startsWith('/btw '))) return;
     }
-    if (n.update.sessionUpdate === 'user_message_chunk') {
+    if (!stat?.staged && n.update.sessionUpdate === 'user_message_chunk') {
       // swallow the live echo of a prompt we already rendered locally
       const block = n.update.content;
       const text = block.type === 'text' ? block.text : '';
@@ -233,19 +263,40 @@ export class SessionManager {
       }
     }
     const events = normalizeUpdate(n.update);
-    this.ensure(sid);
+    const t0 = stat ? performance.now() : 0;
+    for (const ev of events) {
+      if (ev.type === 'subagent') {
+        const owner = this.subagentParents.get(ev.sessionId);
+        if (ev.sessionId === root || path.includes(ev.sessionId) || (owner && owner !== sid))
+          continue;
+        this.subagentParents.set(ev.sessionId, sid);
+        if (!owner && stat?.staged) stat.addedSubagents.add(ev.sessionId);
+      }
+      if (stat?.staged) {
+        stat.staged = applyEvent(
+          stat.staged,
+          path.length ? { type: 'childEvent', path, event: ev } : ev,
+        );
+        continue;
+      }
+      this.emitEvent(sid, ev);
+      if (
+        ev.type === 'subagent' &&
+        ev.activity?.state === 'idle' &&
+        ev.activity.stopReason === 'cancelled'
+      ) {
+        this.cancelPendingRequests((sessionId) => sessionId === ev.sessionId);
+      }
+    }
     if (stat) {
       stat.events += events.length;
-      const t0 = performance.now();
-      for (const ev of events) this.emitEvent(sid, ev);
       stat.pipelineMs += performance.now() - t0;
-    } else {
-      for (const ev of events) this.emitEvent(sid, ev);
     }
     // session_info_update can carry a generated title (bare /rename) — keep the
     // session list in sync so Home shows it without a manual refresh.
     const info = events.find((e) => e.type === 'info');
-    if (info?.type === 'info' && info.title) this.syncTitle(sid, info.title);
+    if (!stat?.staged && !path.length && info?.type === 'info' && info.title)
+      this.syncTitle(sid, info.title);
   }
 
   private syncTitle(sessionId: string, title: string): void {
@@ -270,7 +321,9 @@ export class SessionManager {
   }
 
   summaries(): SessionSummary[] {
-    return this.lastList.map((s) => ({ ...s, open: this.sessions.has(s.sessionId) }));
+    return this.lastList
+      .filter((s) => !this.isSubagent(s.sessionId))
+      .map((s) => ({ ...s, open: this.sessions.has(s.sessionId) }));
   }
 
   /** session/list globally, then per configured workspace (+ cwd when different). */
@@ -284,7 +337,7 @@ export class SessionManager {
     const seen = new Set<string>();
     const pushInfos = (infos: Awaited<ReturnType<AgentProcess['listSessions']>>, c?: string) => {
       for (const si of infos) {
-        if (seen.has(si.sessionId)) continue;
+        if (seen.has(si.sessionId) || this.isSubagent(si.sessionId)) continue;
         seen.add(si.sessionId);
         const meta = si._meta ?? {};
         const locked =
@@ -415,6 +468,7 @@ export class SessionManager {
       events: 0,
       pipelineMs: 0,
       staged: warm && !resume ? applyEvent(state, { type: 'loading', loading: true }) : undefined,
+      addedSubagents: new Set<string>(),
     };
     if (!resume) this.loadStats.set(sessionId, stat);
     const t0 = performance.now();
@@ -433,7 +487,7 @@ export class SessionManager {
         attached = {
           ...current,
           items: replay.items,
-          plan: replay.plan,
+          plans: replay.plans,
           turnStats: replay.turnStats,
           commands: replay.commands,
           configOptions: replay.configOptions,
@@ -458,6 +512,8 @@ export class SessionManager {
         attached = applyEvent(attached, { type: 'configOptions', options: res.configOptions });
       }
       this.sessions.set(sessionId, attached);
+      stat.addedSubagents.clear();
+      if (resume) this.restoreSubagentRoutes(attached);
       this.agent.trackOpen(sessionId, cwd);
       this.hydrated.add(sessionId);
       this.attached.add(sessionId);
@@ -465,6 +521,7 @@ export class SessionManager {
       if (stat.staged && attached.title) this.syncTitle(sessionId, attached.title);
     } finally {
       this.loadStats.delete(sessionId);
+      for (const id of stat.addedSubagents) this.subagentParents.delete(id);
       if (!resume) {
         this.log.info(
           `session/load ${sessionId}: ${stat.updates} updates, ${stat.events} events, ` +
@@ -484,18 +541,7 @@ export class SessionManager {
 
   close(sessionId: string): void {
     // resolve pending permission requests so the agent's turn can unwind
-    for (const [id, p] of this.permissions) {
-      if (p.sessionId !== sessionId) continue;
-      this.permissions.delete(id);
-      p.resolve({ outcome: { outcome: 'cancelled' } });
-      this.emitEvent(sessionId, { type: 'permissionResolved', requestId: id });
-    }
-    for (const [id, p] of this.elicitations) {
-      if (p.sessionId !== sessionId) continue;
-      this.elicitations.delete(id);
-      p.resolve({ action: 'cancel' });
-      this.emitEvent(sessionId, { type: 'elicitationResolved', requestId: id });
-    }
+    this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
     this.sessions.delete(sessionId);
     this.hydrated.delete(sessionId);
     this.attached.delete(sessionId);
@@ -762,6 +808,9 @@ export class SessionManager {
     sessionId: string,
     req: RequestPermissionRequest,
   ): Promise<{ outcome: { outcome: 'cancelled' } | { outcome: 'selected'; optionId: string } }> {
+    if (this.isSubagent(sessionId) && !this.sessions.has(this.sessionRoute(sessionId).root)) {
+      return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+    }
     const requestId = `perm-${++this.permSeq}`;
     const meta = req.toolCall._meta as Record<string, unknown> | undefined;
     const editable = meta?.['cognition.ai/editableCommand'];
@@ -811,7 +860,11 @@ export class SessionManager {
   requestElicitation(req: CreateElicitationRequest): Promise<CreateElicitationResponse> {
     const sessionId =
       'sessionId' in req && typeof req.sessionId === 'string' ? req.sessionId : undefined;
-    if (req.mode !== 'form' || !sessionId || !this.sessions.has(sessionId)) {
+    if (
+      req.mode !== 'form' ||
+      !sessionId ||
+      !this.sessions.has(this.sessionRoute(sessionId).root)
+    ) {
       this.log.info(
         `elicitation/create mode=${req.mode} session=${sessionId ?? 'request-scoped'} — declined`,
       );

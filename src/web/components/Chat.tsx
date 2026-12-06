@@ -1,3 +1,4 @@
+import type { SessionState } from '@shared/protocol';
 import {
   Loader2,
   Lock,
@@ -42,9 +43,26 @@ import { useDesktop } from '@/lib/use-desktop';
 import { send } from '@/lib/ws';
 import { setViewingSession, useStore } from '@/store';
 
+function sessionWithRequest<K extends 'permission' | 'elicitation'>(
+  state: SessionState | undefined,
+  kind: K,
+  subagent?: string,
+): { sessionId: string; request: NonNullable<SessionState[K]>; subagent?: string } | undefined {
+  if (!state) return;
+  const request = state[kind];
+  if (request) return { sessionId: state.sessionId, request, subagent };
+  for (const item of state.items) {
+    if (item.kind !== 'subagent') continue;
+    const found = sessionWithRequest(item.child, kind, item.title ?? item.child.title ?? '');
+    if (found) return found;
+  }
+}
+
 export function ChatScreen({ sessionId }: { sessionId: string }) {
   const t = useT();
   const state = useStore((s) => s.open.get(sessionId));
+  const permission = sessionWithRequest(state, 'permission');
+  const elicitation = sessionWithRequest(state, 'elicitation');
   const summary = useStore((s) => s.sessions.find((x) => x.sessionId === sessionId));
   const hydrated = useStore((s) => s.hydrated);
   const agent = useStore((s) => s.agent);
@@ -288,7 +306,11 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
         </section>
       )}
 
-      {state && state.plan.length > 0 && <PlanPanel plan={state.plan} />}
+      {state && state.plans.length > 0 && (
+        <div className="pane-chat">
+          <PlanPanel plans={state.plans} />
+        </div>
+      )}
 
       {summary?.locked && !state ? (
         <div className="pane-chat safe-bottom border-t bg-muted px-4 py-3 text-center text-sm text-muted-foreground">
@@ -298,8 +320,8 @@ export function ChatScreen({ sessionId }: { sessionId: string }) {
         <Composer sessionId={sessionId} state={state} agentReady={agent.phase === 'ready'} />
       )}
 
-      {state?.permission && <PermissionSheet request={state.permission} sessionId={sessionId} />}
-      {state?.elicitation && <ElicitationSheet request={state.elicitation} sessionId={sessionId} />}
+      {permission && <PermissionSheet key={permission.request.requestId} {...permission} />}
+      {elicitation && <ElicitationSheet key={elicitation.request.requestId} {...elicitation} />}
 
       {!desktop && (
         <Sheet open={panelOpen} onOpenChange={setPanelOpen}>

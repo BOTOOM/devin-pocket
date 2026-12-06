@@ -4,7 +4,7 @@ import type {
   ToolCallContent,
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
-import type { Command, SessionEvent } from '../../shared/protocol.js';
+import type { Command, PlanEntry, SessionEvent } from '../../shared/protocol.js';
 
 /** Devin-specific fields in tool_call/tool_call_update `_meta`:
  *  terminal_exit.exit_code, cognition.ai/cwd, cognition.ai/editableCommand. */
@@ -102,15 +102,48 @@ export function normalizeUpdate(update: SessionUpdate): SessionEvent[] {
     }
     case 'plan':
       return [
+        { type: 'plan', plan: { id: null, kind: 'items', entries: planEntries(update.entries) } },
+      ];
+    case 'plan_update': {
+      const plan = update.plan;
+      if (plan.type === 'items')
+        return [
+          {
+            type: 'plan',
+            plan: { id: plan.planId, kind: 'items', entries: planEntries(plan.entries) },
+          },
+        ];
+      if (plan.type === 'markdown')
+        return [
+          { type: 'plan', plan: { id: plan.planId, kind: 'markdown', content: plan.content } },
+        ];
+      return [];
+    }
+    case 'plan_removed':
+      return [{ type: 'planRemoved', id: update.planId }];
+    case 'subagent_update': {
+      const { sessionId, title, description, state } = update;
+      const activity = state && {
+        state: state.state,
+        stopReason:
+          state.state === 'idle' && typeof state.stopReason === 'string'
+            ? state.stopReason
+            : undefined,
+      };
+      return [{ type: 'subagent', sessionId, title, description, activity }];
+    }
+    case 'session_message':
+      return [
         {
-          type: 'plan',
-          entries: update.entries.map((e) => ({
-            content: e.content,
-            status: e.status,
-            priority: e.priority,
-          })),
+          type: 'sessionMessage',
+          messageId: update.messageId,
+          senderSessionId: update.senderSessionId,
+          recipientSessionId: update.recipientSessionId,
+          blocks: update.content,
         },
       ];
+    case 'session_message_chunk':
+      return [{ type: 'sessionMessageChunk', messageId: update.messageId, block: update.content }];
     case 'available_commands_update':
       return [
         {
@@ -148,4 +181,8 @@ export function normalizeUpdate(update: SessionUpdate): SessionEvent[] {
     default:
       return [];
   }
+}
+
+function planEntries(entries: PlanEntry[]): PlanEntry[] {
+  return entries.map(({ content, status, priority }) => ({ content, status, priority }));
 }

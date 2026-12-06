@@ -195,13 +195,30 @@ export type TranscriptItem =
       command?: string;
       at: number;
     }
-  | { kind: 'system'; id: string; text: string; level: 'info' | 'warn' | 'error'; at: number };
+  | { kind: 'system'; id: string; text: string; level: 'info' | 'warn' | 'error'; at: number }
+  | ({ kind: 'subagent'; id: string; child: SessionState; at: number } & SubagentDetails)
+  | ({ kind: 'sessionMessage'; id: string; blocks: ContentBlock[]; at: number } & MessageAddress);
+
+interface SubagentDetails {
+  title?: string | null;
+  description?: string | null;
+  activity?: { state: string; stopReason?: string } | null;
+}
+
+interface MessageAddress {
+  senderSessionId?: string | null;
+  recipientSessionId?: string | null;
+}
 
 export interface PlanEntry {
   content: string;
   status: PlanEntryStatus | string;
   priority?: string;
 }
+
+export type SessionPlan =
+  | { id: string | null; kind: 'items'; entries: PlanEntry[] }
+  | { id: string; kind: 'markdown'; content: string };
 
 export interface Command {
   name: string;
@@ -293,7 +310,7 @@ export interface SessionState {
   title?: string;
   turn: TurnPhase;
   items: TranscriptItem[];
-  plan: PlanEntry[];
+  plans: SessionPlan[];
   commands: Command[];
   modes: ModeInfo[];
   currentMode?: string;
@@ -346,7 +363,12 @@ export type SessionEvent =
       exitCode?: number;
       command?: string;
     }
-  | { type: 'plan'; entries: PlanEntry[] }
+  | { type: 'plan'; plan: SessionPlan }
+  | { type: 'planRemoved'; id: string }
+  | ({ type: 'subagent'; sessionId: string } & SubagentDetails)
+  | { type: 'childEvent'; path: string[]; event: SessionEvent }
+  | ({ type: 'sessionMessage'; messageId: string; blocks?: ContentBlock[] | null } & MessageAddress)
+  | { type: 'sessionMessageChunk'; messageId: string; block: ContentBlock }
   | { type: 'commands'; commands: Command[] }
   | { type: 'mode'; modeId: string }
   | { type: 'modes'; modes: ModeInfo[]; currentMode?: string }

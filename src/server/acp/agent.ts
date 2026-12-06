@@ -415,6 +415,8 @@ export class AgentProcess {
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          subagents: {},
+          plan: {},
           // form elicitation: ask_user_question reaches us as elicitation/create
           elicitation: { form: {} },
           // Cognition extension features this client uses; the agent parses
