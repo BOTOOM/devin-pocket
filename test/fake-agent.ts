@@ -801,6 +801,14 @@ const agent: Agent = {
     if (!authenticated) throw NOT_AUTHENTICATED();
     sessionId = params.sessionId;
     process.stderr.write(`fake-agent: resume_session ${params.sessionId}\n`);
+    const childUpdate = process.env.FAKE_AGENT_RESUME_CHILD_UPDATE;
+    if (childUpdate) {
+      await conn.sessionUpdate({
+        sessionId: `${sessionId}-child`,
+        update: { sessionUpdate: 'agent_message_chunk', content: text('Reply during resume') },
+      });
+      if (childUpdate === 'fail') throw new RequestError(-32000, 'fake resume failure');
+    }
     return {
       modes: { currentModeId: 'plan', availableModes: MODES },
       configOptions: buildConfig().slice(0, 1),

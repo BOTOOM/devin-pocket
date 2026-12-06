@@ -205,13 +205,14 @@ export class SessionManager {
     return { root, path };
   }
 
-  private restoreSubagentRoutes(state: SessionState): void {
+  private restoreSubagentRoutes(state: SessionState, addedSubagents: Set<string>): void {
     for (const item of state.items) {
       if (item.kind !== 'subagent') continue;
       const owner = this.subagentParents.get(item.child.sessionId);
       if (owner && owner !== state.sessionId) continue;
       this.subagentParents.set(item.child.sessionId, state.sessionId);
-      this.restoreSubagentRoutes(item.child);
+      if (!owner) addedSubagents.add(item.child.sessionId);
+      this.restoreSubagentRoutes(item.child, addedSubagents);
     }
   }
 
@@ -270,7 +271,7 @@ export class SessionManager {
         if (ev.sessionId === root || path.includes(ev.sessionId) || (owner && owner !== sid))
           continue;
         this.subagentParents.set(ev.sessionId, sid);
-        if (!owner && stat?.staged) stat.addedSubagents.add(ev.sessionId);
+        if (!owner) stat?.addedSubagents.add(ev.sessionId);
       }
       if (stat?.staged) {
         stat.staged = applyEvent(
@@ -470,9 +471,10 @@ export class SessionManager {
       staged: warm && !resume ? applyEvent(state, { type: 'loading', loading: true }) : undefined,
       addedSubagents: new Set<string>(),
     };
-    if (!resume) this.loadStats.set(sessionId, stat);
+    this.loadStats.set(sessionId, stat);
     const t0 = performance.now();
     try {
+      if (resume) this.restoreSubagentRoutes(state, stat.addedSubagents);
       const res = await (resume
         ? this.agent.resumeSession(sessionId, cwd)
         : this.agent.loadSession(sessionId, cwd)
@@ -513,7 +515,6 @@ export class SessionManager {
       }
       this.sessions.set(sessionId, attached);
       stat.addedSubagents.clear();
-      if (resume) this.restoreSubagentRoutes(attached);
       this.agent.trackOpen(sessionId, cwd);
       this.hydrated.add(sessionId);
       this.attached.add(sessionId);
@@ -521,6 +522,9 @@ export class SessionManager {
       if (stat.staged && attached.title) this.syncTitle(sessionId, attached.title);
     } finally {
       this.loadStats.delete(sessionId);
+      if (resume && stat.addedSubagents.size) {
+        this.cancelPendingRequests((id) => stat.addedSubagents.has(id));
+      }
       for (const id of stat.addedSubagents) this.subagentParents.delete(id);
       if (!resume) {
         this.log.info(

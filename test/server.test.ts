@@ -384,6 +384,46 @@ describe('ACP reconnect', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each(['success', 'fail'])(
+    'routes known child messages before resume returns (%s)',
+    async (result) => {
+      vi.stubEnv('FAKE_AGENT_RESUME', '1');
+      vi.stubEnv('FAKE_AGENT_RESUME_CHILD_UPDATE', result);
+      try {
+        await withAgent(async (h) => {
+          const sid = 'recover-resume-notification';
+          const child = `${sid}-child`;
+          await h.sessions.open(sid, process.cwd());
+          h.sessions.handleNotification({
+            sessionId: sid,
+            update: { sessionUpdate: 'subagent_update', sessionId: child, title: 'Reviewer' },
+          });
+          const messages: ServerMessage[] = [];
+          h.sessions.onEvent((m) => messages.push(m));
+          const reopen = vi.spyOn(h.sessions, 'reopenAll');
+          h.agent.restart();
+          expect(h.sessions.isSubagent(child)).toBe(false);
+          await poll(() => reopen.mock.calls.length > 0);
+          await reopen.mock.results[0]?.value;
+          expect(messages).toContainEqual(
+            expect.objectContaining({
+              type: 'session.event',
+              sessionId: sid,
+              event: {
+                type: 'childEvent',
+                path: [child],
+                event: expect.objectContaining({ type: 'agentChunk', text: 'Reply during resume' }),
+              },
+            }),
+          );
+          expect(h.sessions.isSubagent(child)).toBe(result === 'success');
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 });
 
 describe('devin-pocket server', () => {
