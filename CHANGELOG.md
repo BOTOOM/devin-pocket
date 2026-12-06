@@ -1,3 +1,19 @@
+## [0.18.0](https://github.com/BOTOOM/devin-pocket/compare/v0.17.0...v0.18.0) (2026-12-06)
+
+### Features
+
+* add fork and revert step picker ([fedf696](https://github.com/BOTOOM/devin-pocket/commit/fedf6961fd34963756ae919bb14c2c02d27fd63b))
+* add transcript message actions ([48c1a4c](https://github.com/BOTOOM/devin-pocket/commit/48c1a4c22b6581e240ebd616a8e10b3ea720a3af))
+
+### Bug Fixes
+
+* hide text copy on image-only messages ([7c5fb57](https://github.com/BOTOOM/devin-pocket/commit/7c5fb57f6d53dd3a022f40123102ee945894e97a))
+* preserve side questions when reverting a step ([63fd477](https://github.com/BOTOOM/devin-pocket/commit/63fd477aac4837ae6b4d224039f97933a92536be))
+
+### Documentation
+
+* add ACP and Devin CLI integration changelog ([b902662](https://github.com/BOTOOM/devin-pocket/commit/b90266266516d5baf40c0bb1e5552f5897a143d0))
+
 ## [0.17.0](https://github.com/BOTOOM/devin-pocket/compare/v0.16.0...v0.17.0) (2026-12-06)
 
 ### Features
