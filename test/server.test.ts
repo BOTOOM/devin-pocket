@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { AgentProcess } from '../src/server/acp/agent.js';
 import { normalizeUpdate } from '../src/server/acp/normalize.js';
@@ -63,12 +63,14 @@ interface Harness {
   agent: AgentProcess;
   sessions: SessionManager;
   port: number;
+  stderrFile: string;
   stop: () => Promise<void>;
 }
 
 async function boot(): Promise<Harness> {
   const log = new Logger(path.join(tmp, `test-${Date.now()}.log`));
-  const stderr = new StderrSink(path.join(tmp, `agent-${Date.now()}.stderr.log`));
+  const stderrFile = path.join(tmp, `agent-${Date.now()}.stderr.log`);
+  const stderr = new StderrSink(stderrFile);
   let sessions!: SessionManager;
   const agent = new AgentProcess(
     { command: AGENT_CMD, cwd: process.cwd(), log, stderrLog: stderr },
@@ -79,7 +81,7 @@ async function boot(): Promise<Harness> {
       onBillingInfo: () => {},
       onPermissionRequest: (sid, req) => sessions.requestPermission(sid, req),
       onElicitation: (req) => sessions.requestElicitation(req),
-      onSessionsReopened: () => {},
+      onSessionsReopened: () => void sessions.reopenAll(),
     },
   );
   sessions = new SessionManager(agent, [{ path: process.cwd(), name: 'repo' }], log);
@@ -106,9 +108,11 @@ async function boot(): Promise<Harness> {
     agent,
     sessions,
     port,
+    stderrFile,
     stop: async () => {
       agent.dispose();
       await server.stop();
+      stderr.end();
     },
   };
 }
@@ -154,6 +158,307 @@ async function poll(pred: () => boolean, ms = 10_000): Promise<void> {
     await new Promise((r) => setTimeout(r, 100));
   }
 }
+
+describe('ACP reconnect', () => {
+  async function withAgent(run: (h: Harness) => Promise<void>) {
+    const h = await boot();
+    try {
+      await run(h);
+    } finally {
+      await h.stop();
+    }
+  }
+
+  function transcript(state: Awaited<ReturnType<SessionManager['open']>>) {
+    return state.items.map(({ id: _id, at: _at, ...item }) => item);
+  }
+
+  it.each([false, true])(
+    'recovers once from stdout EOF without resending or draining (resume advertised: %s)',
+    async (advertisesResume) => {
+      vi.stubEnv('FAKE_AGENT_CLOSE_CHANNEL', '1');
+      if (advertisesResume) vi.stubEnv('FAKE_AGENT_RESUME', '1');
+      try {
+        await withAgent(async (h) => {
+          const c = wsClient(h.port);
+          await c.waitFor((m) => m.type === 'hello');
+          const sid = 'recover-eof';
+          const before = await h.sessions.open(sid, process.cwd());
+          const resume = vi.spyOn(h.agent, 'resumeSession');
+          if (advertisesResume) vi.stubEnv('FAKE_AGENT_REPLAY_ITEMS', '1');
+          const statuses: string[] = [];
+          h.agent.onStatus((s) => statuses.push(s.phase));
+          h.sessions.enqueue(sid, [{ type: 'text', text: 'CLOSE_CHANNEL' }]);
+          const draft = h.sessions.enqueue(sid, [{ type: 'text', text: 'KEEP_QUEUED' }]);
+          if (process.platform === 'win32') {
+            // libuv won't close fd 1 on Windows; end the read stream while the child is still alive.
+            await c.waitFor(
+              (m) =>
+                m.type === 'session.event' &&
+                m.sessionId === sid &&
+                m.event.type === 'agentChunk' &&
+                m.event.text === 'Closing channel',
+            );
+            const child = h.agent['child'];
+            if (!child?.pid || child.exitCode !== null) throw new Error('missing live ACP child');
+            child.stdout.push(null);
+          }
+          const reattached = await c.waitFor(
+            (m) =>
+              m.type === 'session.snapshot' &&
+              m.state.sessionId === sid &&
+              m.state.seq > before.seq &&
+              m.state.queue.some((q) => q.id === draft),
+          );
+          if (reattached.type !== 'session.snapshot') throw new Error('missing reattach snapshot');
+          expect(transcript(reattached.state).slice(0, before.items.length)).toEqual(
+            transcript(before),
+          );
+          expect(reattached.state.items).toHaveLength(
+            before.items.length + Number(advertisesResume),
+          );
+          if (advertisesResume) {
+            expect(reattached.state.items.at(-1)).toMatchObject({ title: 'Filler call 1' });
+          }
+          expect(resume).not.toHaveBeenCalled();
+          expect(reattached.state.queue).toEqual([
+            { id: draft, blocks: [{ type: 'text', text: 'KEEP_QUEUED' }] },
+          ]);
+          expect(reattached.state.turn).toBe('idle');
+          expect(statuses).toEqual(['restarting', 'ready']);
+          const stderr = readFileSync(h.stderrFile, 'utf8');
+          const pid = Number(stderr.match(/closing channel pid=(\d+)/)?.[1]);
+          expect(pid).toBeGreaterThan(0);
+          expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+          expect(stderr.match(/fake-agent: listening/g)).toHaveLength(2);
+          expect(stderr.match(/fake-agent: prompt [^\n]+/g)).toEqual([
+            'fake-agent: prompt #1: CLOSE_CHANNEL',
+          ]);
+          expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(1);
+          c.ws.close();
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('discards a failed load replay without changing the retained state', async () => {
+    try {
+      await withAgent(async (h) => {
+        const sid = 'recover-failed-load';
+        await h.sessions.open(sid, process.cwd());
+        const load = vi.spyOn(h.agent, 'loadSession');
+        const reopen = vi.spyOn(h.sessions, 'reopenAll');
+        vi.stubEnv('FAKE_AGENT_FAIL_LOAD', '1');
+        h.agent.restart();
+        const blocks = [{ type: 'text', text: 'KEEP_QUEUED' }] as const;
+        const draft = h.sessions.enqueue(sid, [...blocks]);
+        await poll(() => reopen.mock.calls.length > 0);
+        const retained = h.sessions.openStates().find((s) => s.sessionId === sid);
+        await reopen.mock.results[0]?.value;
+        expect(load.mock.calls).toEqual([[sid, process.cwd()]]);
+        expect(retained?.queue).toHaveLength(1);
+        expect(retained?.items.length).toBeGreaterThan(0);
+        expect(h.sessions.openStates().find((s) => s.sessionId === sid)).toEqual(retained);
+        const prompt = vi.spyOn(h.agent, 'prompt');
+        await expect(h.sessions.sendNow(sid, draft)).rejects.toThrow('not attached');
+        await expect(h.sessions.prompt(sid, [...blocks])).rejects.toThrow('not attached');
+        const second = h.sessions.enqueue(sid, [{ type: 'text', text: 'ALSO_KEEP_QUEUED' }]);
+        expect(prompt).not.toHaveBeenCalled();
+        expect(
+          h.sessions
+            .openStates()
+            .find((s) => s.sessionId === sid)
+            ?.queue.map((q) => q.id),
+        ).toEqual([draft, second]);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not reattach while a replacement handshake needs authentication', async () => {
+    try {
+      await withAgent(async (h) => {
+        await h.sessions.open('recover-auth', process.cwd());
+        const reopen = vi.spyOn(h.sessions, 'reopenAll');
+        vi.stubEnv('FAKE_AGENT_AUTHED', '0');
+        h.agent.restart();
+        await poll(() => h.agent.status.phase === 'needsAuth');
+        expect(reopen).not.toHaveBeenCalled();
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('commits nested subagent updates and plans only after a successful warm replay', async () => {
+    await withAgent(async (h) => {
+      const sid = 'recover-subagents';
+      await h.sessions.open(sid, process.cwd());
+      const replay = (child: string) => {
+        h.sessions.handleNotification({
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'plan_update',
+            plan: { type: 'markdown', planId: child, content: '# Replayed plan' },
+          },
+        });
+        h.sessions.handleNotification({
+          sessionId: sid,
+          update: { sessionUpdate: 'subagent_update', sessionId: child, title: 'Reviewer' },
+        });
+        h.sessions.handleNotification({
+          sessionId: child,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Replayed child reply' },
+          },
+        });
+      };
+      vi.spyOn(h.agent, 'loadSession')
+        .mockImplementationOnce(async () => {
+          replay('replayed-child');
+          return {};
+        })
+        .mockImplementationOnce(async () => {
+          replay('discarded-child');
+          throw new Error('replay interrupted');
+        });
+      const attached = await h.sessions.open(sid, process.cwd());
+      expect(attached.plans).toMatchObject([{ id: 'replayed-child', kind: 'markdown' }]);
+      expect(attached.items).toMatchObject([
+        { kind: 'subagent', child: { items: [{ kind: 'agent', text: 'Replayed child reply' }] } },
+      ]);
+      await expect(h.sessions.open(sid, process.cwd())).rejects.toThrow('replay interrupted');
+      expect(h.sessions.openStates()).toEqual([attached]);
+      expect(h.sessions.isSubagent('replayed-child')).toBe(true);
+      expect(h.sessions.isSubagent('discarded-child')).toBe(false);
+    });
+  });
+
+  it('loads cold sessions and resumes hydrated ones only when advertised', async () => {
+    vi.stubEnv('FAKE_AGENT_RESUME', '1');
+    try {
+      await withAgent(async (h) => {
+        const sid = 'recover-resume';
+        const load = vi.spyOn(h.agent, 'loadSession');
+        const resume = vi.spyOn(h.agent, 'resumeSession');
+        const reopen = vi.spyOn(h.sessions, 'reopenAll');
+        expect(h.agent.agentInfo?.caps.resumeSession).toBe(true);
+        const before = await h.sessions.open(sid, process.cwd());
+        expect(load.mock.calls).toEqual([[sid, process.cwd()]]);
+        expect(resume).not.toHaveBeenCalled();
+        h.sessions.handleNotification({
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'subagent_update',
+            sessionId: 'resume-child',
+            title: 'Reviewer',
+          },
+        });
+        const retained = h.sessions.openStates().find((s) => s.sessionId === sid);
+        const messages: ServerMessage[] = [];
+        h.sessions.onEvent((m) => messages.push(m));
+        h.agent.restart();
+        h.sessions.enqueue(sid, [{ type: 'text', text: 'KEEP_QUEUED' }]);
+        await poll(() => reopen.mock.calls.length > 0);
+        await reopen.mock.results[0]?.value;
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(resume.mock.calls).toEqual([[sid, process.cwd()]]);
+        const after = h.sessions.openStates().find((s) => s.sessionId === sid);
+        expect(after?.items).toEqual(retained?.items);
+        expect(h.sessions.isSubagent('resume-child')).toBe(true);
+        expect(after?.queue).toHaveLength(1);
+        expect(after?.seq).toBeGreaterThan(before.seq);
+        expect(after?.currentMode).toBe('plan');
+        expect(after?.configOptions).toEqual(before.configOptions.slice(0, 1));
+        expect(messages).toContainEqual({ type: 'session.snapshot', state: after });
+        expect(messages).not.toContainEqual(
+          expect.objectContaining({ event: { type: 'loading', loading: true } }),
+        );
+        const refreshed = await h.sessions.open(sid, process.cwd());
+        expect(transcript(refreshed)).toEqual(transcript(before));
+        expect(load.mock.calls).toEqual([
+          [sid, process.cwd()],
+          [sid, process.cwd()],
+        ]);
+        expect(resume).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('replays a rewound session rather than resuming its stale transcript', async () => {
+    vi.stubEnv('FAKE_AGENT_RESUME', '1');
+    try {
+      await withAgent(async (h) => {
+        const { sessionId, cwd } = await h.sessions.create(process.cwd());
+        expect(h.agent.agentInfo?.caps.resumeSession).toBe(true);
+        const load = vi.spyOn(h.agent, 'loadSession');
+        const resume = vi.spyOn(h.agent, 'resumeSession');
+        for (const summary of ['keep', 'remove']) {
+          await h.sessions.prompt(sessionId, [{ type: 'text', text: `STEP_FIXTURE ${summary}` }]);
+        }
+        const [, target] = await h.sessions.listSteps(sessionId);
+        if (!target) throw new Error('missing step to rewind');
+        const { previewId } = await h.sessions.previewRevert(sessionId, target.id);
+
+        await expect(h.sessions.revertStep(sessionId, previewId)).resolves.toEqual({ issues: [] });
+        expect(load.mock.calls).toEqual([[sessionId, cwd]]);
+        expect(resume).not.toHaveBeenCalled();
+        const state = h.sessions.openStates().find((entry) => entry.sessionId === sessionId);
+        expect(state?.items.filter((item) => item.kind === 'agent')).toMatchObject([
+          { text: 'Done: keep' },
+        ]);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(['success', 'fail'])(
+    'routes known child messages before resume returns (%s)',
+    async (result) => {
+      vi.stubEnv('FAKE_AGENT_RESUME', '1');
+      vi.stubEnv('FAKE_AGENT_RESUME_CHILD_UPDATE', result);
+      try {
+        await withAgent(async (h) => {
+          const sid = 'recover-resume-notification';
+          const child = `${sid}-child`;
+          await h.sessions.open(sid, process.cwd());
+          h.sessions.handleNotification({
+            sessionId: sid,
+            update: { sessionUpdate: 'subagent_update', sessionId: child, title: 'Reviewer' },
+          });
+          const messages: ServerMessage[] = [];
+          h.sessions.onEvent((m) => messages.push(m));
+          const reopen = vi.spyOn(h.sessions, 'reopenAll');
+          h.agent.restart();
+          expect(h.sessions.isSubagent(child)).toBe(false);
+          await poll(() => reopen.mock.calls.length > 0);
+          await reopen.mock.results[0]?.value;
+          expect(messages).toContainEqual(
+            expect.objectContaining({
+              type: 'session.event',
+              sessionId: sid,
+              event: {
+                type: 'childEvent',
+                path: [child],
+                event: expect.objectContaining({ type: 'agentChunk', text: 'Reply during resume' }),
+              },
+            }),
+          );
+          expect(h.sessions.isSubagent(child)).toBe(result === 'success');
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+});
 
 describe('devin-pocket server', () => {
   let h: Harness;

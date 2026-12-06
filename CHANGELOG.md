@@ -1,3 +1,15 @@
+## [0.16.0](https://github.com/BOTOOM/devin-pocket/compare/v0.15.0...v0.16.0) (2026-12-06)
+
+### Features
+
+* **web:** compact chat controls and add a desktop plan rail ([81f4a0c](https://github.com/BOTOOM/devin-pocket/commit/81f4a0cd45cb0e9fe476ee1a0edb352ab552965b))
+
+### Bug Fixes
+
+* **web:** expand the message queue inline above the composer ([3466e2f](https://github.com/BOTOOM/devin-pocket/commit/3466e2fe3d3dccb46e9beae48c20d5fa9383382f))
+* **web:** keep queue actions after their trigger in tab order ([1453b86](https://github.com/BOTOOM/devin-pocket/commit/1453b866941884b8f2d9ad77361deb6607b25b44))
+* **web:** resize draft when the plan rail changes composer width ([cb566b6](https://github.com/BOTOOM/devin-pocket/commit/cb566b617e41308880e14b1e24b2373443997f59))
+
 ## [0.15.0](https://github.com/BOTOOM/devin-pocket/compare/v0.14.0...v0.15.0) (2026-12-06)
 
 ### Features

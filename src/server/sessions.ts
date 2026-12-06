@@ -33,6 +33,7 @@ import { titlesFile } from './paths.js';
 import { validateCwd } from './workspace.js';
 
 type Send = (msg: ServerMessage) => void;
+type AttachMode = 'open' | 'reconnect' | 'rewind';
 
 interface PendingPermission {
   sessionId: string;
@@ -104,8 +105,19 @@ export class SessionManager {
   private active = new Set<string>();
   private interrupting = new Set<string>();
   private sideActive = new Set<string>();
-  /** sessionId → counters while a session/load replay is in flight */
-  private loadStats = new Map<string, { updates: number; events: number; pipelineMs: number }>();
+  private hydrated = new Set<string>();
+  private attached = new Set<string>();
+  private needsReplay = new Set<string>();
+  private loadStats = new Map<
+    string,
+    {
+      updates: number;
+      events: number;
+      pipelineMs: number;
+      staged?: SessionState;
+      addedSubagents: Set<string>;
+    }
+  >();
   private closing = new Map<string, Promise<void>>();
   /** sessionId → in-flight open() so concurrent requests share one replay */
   private opening = new Map<string, Promise<SessionState>>();
@@ -132,7 +144,18 @@ export class SessionManager {
           }
         }
       } else if (s.phase === 'restarting' || s.phase === 'error' || s.phase === 'starting') {
+        for (const id of this.hydrated) {
+          if (
+            s.phase === 'restarting' ||
+            this.agent.processModel === 'daemon' ||
+            this.active.has(id) ||
+            this.sideActive.has(id)
+          ) {
+            this.needsReplay.add(id);
+          }
+        }
         // the ACP connection is gone — pending permission RPCs would hang forever
+        this.attached.clear();
         this.cancelPendingRequests(() => true);
         this.subagentParents.clear();
         this.revertPreviews.clear();
@@ -199,6 +222,17 @@ export class SessionManager {
     return { root, path };
   }
 
+  private restoreSubagentRoutes(state: SessionState, addedSubagents: Set<string>): void {
+    for (const item of state.items) {
+      if (item.kind !== 'subagent') continue;
+      const owner = this.subagentParents.get(item.child.sessionId);
+      if (owner && owner !== state.sessionId) continue;
+      this.subagentParents.set(item.child.sessionId, state.sessionId);
+      if (!owner) addedSubagents.add(item.child.sessionId);
+      this.restoreSubagentRoutes(item.child, addedSubagents);
+    }
+  }
+
   /** Feed an ACP notification into the matching session state. */
   handleNotification(n: SessionNotification): void {
     const sid = n.sessionId;
@@ -209,7 +243,9 @@ export class SessionManager {
     const channel = n.update._meta?.['cognition.ai/channel'] ?? n._meta?.['cognition.ai/channel'];
     const instant = n.update._meta?.['cognition.ai/instant'] === true;
     const isAside =
-      this.sideActive.has(sid) && (channel === 'btw' || instant || !this.active.has(sid));
+      !stat?.staged &&
+      this.sideActive.has(sid) &&
+      (channel === 'btw' || instant || !this.active.has(sid));
     if (
       isAside &&
       n.update.sessionUpdate === 'agent_message_chunk' &&
@@ -218,11 +254,15 @@ export class SessionManager {
       this.emitEvent(sid, { type: 'asideChunk', text: n.update.content.text });
       return;
     }
-    if (n.update.sessionUpdate === 'user_message_chunk' && this.sideActive.has(sid)) {
+    if (
+      !stat?.staged &&
+      n.update.sessionUpdate === 'user_message_chunk' &&
+      this.sideActive.has(sid)
+    ) {
       const block = n.update.content;
       if (channel === 'btw' || (block.type === 'text' && block.text.startsWith('/btw '))) return;
     }
-    if (n.update.sessionUpdate === 'user_message_chunk') {
+    if (!stat?.staged && n.update.sessionUpdate === 'user_message_chunk') {
       // swallow the live echo of a prompt we already rendered locally
       const block = n.update.content;
       const text = block.type === 'text' ? block.text : '';
@@ -259,6 +299,14 @@ export class SessionManager {
         if (ev.sessionId === root || path.includes(ev.sessionId) || (owner && owner !== sid))
           continue;
         this.subagentParents.set(ev.sessionId, sid);
+        if (!owner) stat?.addedSubagents.add(ev.sessionId);
+      }
+      if (stat?.staged) {
+        stat.staged = applyEvent(
+          stat.staged,
+          path.length ? { type: 'childEvent', path, event: ev } : ev,
+        );
+        continue;
       }
       this.emitEvent(sid, ev);
       if (
@@ -276,7 +324,8 @@ export class SessionManager {
     // session_info_update can carry a generated title (bare /rename) — keep the
     // session list in sync so Home shows it without a manual refresh.
     const info = events.find((e) => e.type === 'info');
-    if (!path.length && info?.type === 'info' && info.title) this.syncTitle(sid, info.title);
+    if (!stat?.staged && !path.length && info?.type === 'info' && info.title)
+      this.syncTitle(sid, info.title);
   }
 
   private syncTitle(sessionId: string, title: string): void {
@@ -287,6 +336,11 @@ export class SessionManager {
   }
 
   handleTurnStats(sessionId: string, stat: TurnStat): void {
+    const load = this.loadStats.get(sessionId);
+    if (load?.staged) {
+      load.staged = applyEvent(load.staged, { type: 'turnStats', stat });
+      return;
+    }
     if (!this.sessions.has(sessionId)) return;
     this.emitEvent(sessionId, { type: 'turnStats', stat });
   }
@@ -385,6 +439,8 @@ export class SessionManager {
     cwd = validateCwd(cwd, this.workspaces);
     const res = await this.agent.newSession(cwd);
     const _s = this.ensure(res.sessionId, cwd);
+    this.hydrated.add(res.sessionId);
+    this.attached.add(res.sessionId);
     this.agent.trackOpen(res.sessionId, cwd);
     if (res.modes) {
       this.emitEvent(res.sessionId, {
@@ -406,47 +462,78 @@ export class SessionManager {
   }
 
   open(sessionId: string, cwd: string): Promise<SessionState> {
-    if (this.stepMutations.has(sessionId)) throw new Error('session step operation in progress');
+    return this.attach(sessionId, cwd, 'open');
+  }
+
+  private attach(sessionId: string, cwd: string, mode: AttachMode): Promise<SessionState> {
+    if (mode !== 'rewind' && this.stepMutations.has(sessionId))
+      throw new Error('session step operation in progress');
     // Clients can send duplicate session.open (effect re-runs, reconnects);
     // a second loadSession would replay the whole history into the same state.
     const pending = this.opening.get(sessionId);
     if (pending) return pending;
-    const p = this.doOpen(sessionId, cwd);
+    const p = this.doOpen(sessionId, cwd, mode);
     this.opening.set(sessionId, p);
     const clear = () => this.opening.delete(sessionId);
     p.then(clear, clear);
     return p;
   }
 
-  private async doOpen(
-    sessionId: string,
-    cwd: string,
-    replaceHistory = false,
-  ): Promise<SessionState> {
+  private async doOpen(sessionId: string, cwd: string, mode: AttachMode): Promise<SessionState> {
     // a just-closed session may still have its session/close RPC in flight —
     // wait for it so it can't release the lock we're about to take.
     await this.closing.get(sessionId);
     const state = this.ensure(sessionId, cwd);
-    if (replaceHistory) {
-      this.sessions.set(sessionId, {
-        ...initialSessionState(sessionId, cwd),
-        title: state.title,
-        queue: state.queue,
-        aside: state.aside,
-        seq: state.seq,
-      });
-    }
-    this.emitEvent(sessionId, { type: 'loading', loading: true });
-    const stat = { updates: 0, events: 0, pipelineMs: 0 };
+    const warm = this.hydrated.has(sessionId);
+    const caps = this.agent.agentInfo?.caps;
+    const needsReplay = this.needsReplay.has(sessionId) || mode !== 'reconnect';
+    // Resume doesn't replay history. Refresh after a gap whenever load is available.
+    const resume =
+      mode !== 'rewind' &&
+      warm &&
+      caps?.resumeSession === true &&
+      (!needsReplay || !caps.loadSession);
+    const replayBase =
+      mode === 'rewind' ? { ...initialSessionState(sessionId, cwd), title: state.title } : state;
+    if (!warm) this.emitEvent(sessionId, { type: 'loading', loading: true });
+    const stat = {
+      updates: 0,
+      events: 0,
+      pipelineMs: 0,
+      staged:
+        warm && !resume ? applyEvent(replayBase, { type: 'loading', loading: true }) : undefined,
+      addedSubagents: new Set<string>(),
+    };
     this.loadStats.set(sessionId, stat);
     const t0 = performance.now();
     try {
-      const res = await this.agent.loadSession(sessionId, cwd).catch((e) => {
+      if (resume) this.restoreSubagentRoutes(state, stat.addedSubagents);
+      const res = await (resume
+        ? this.agent.resumeSession(sessionId, cwd)
+        : this.agent.loadSession(sessionId, cwd)
+      ).catch((e) => {
         throw translateLockError(e, sessionId);
       });
-      this.agent.trackOpen(sessionId, cwd);
+      const current = this.sessions.get(sessionId);
+      if (!current) throw new Error('session closed during attach');
+      let attached = current;
+      if (stat.staged) {
+        const replay = applyEvent(stat.staged, { type: 'loading', loading: false });
+        attached = {
+          ...current,
+          items: replay.items,
+          plans: replay.plans,
+          turnStats: replay.turnStats,
+          commands: replay.commands,
+          configOptions: replay.configOptions,
+          currentMode: replay.currentMode,
+          title: replay.title,
+          usage: replay.usage,
+          seq: current.seq + 1,
+        };
+      }
       if (res.modes) {
-        this.emitEvent(sessionId, {
+        attached = applyEvent(attached, {
           type: 'modes',
           modes: res.modes.availableModes.map((m) => ({
             id: m.id,
@@ -457,18 +544,36 @@ export class SessionManager {
         });
       }
       if (res.configOptions) {
-        this.emitEvent(sessionId, { type: 'configOptions', options: res.configOptions });
+        attached = applyEvent(attached, { type: 'configOptions', options: res.configOptions });
       }
-      return this.sessions.get(sessionId)!;
+      this.sessions.set(sessionId, attached);
+      stat.addedSubagents.clear();
+      this.agent.trackOpen(sessionId, cwd);
+      this.hydrated.add(sessionId);
+      this.attached.add(sessionId);
+      if (!resume) this.needsReplay.delete(sessionId);
+      if (stat.staged && attached.title) this.syncTitle(sessionId, attached.title);
     } finally {
       this.loadStats.delete(sessionId);
-      this.log.info(
-        `session/load ${sessionId}: ${stat.updates} updates, ${stat.events} events, ` +
-          `pipeline ${Math.round(stat.pipelineMs)}ms, total ${Math.round(performance.now() - t0)}ms`,
-      );
-      this.emitEvent(sessionId, { type: 'loading', loading: false });
-      this.emit({ type: 'session.snapshot', state: this.sessions.get(sessionId)! });
+      if (resume && stat.addedSubagents.size) {
+        this.cancelPendingRequests((id) => stat.addedSubagents.has(id));
+      }
+      for (const id of stat.addedSubagents) this.subagentParents.delete(id);
+      if (!resume) {
+        this.log.info(
+          `session/load ${sessionId}: ${stat.updates} updates, ${stat.events} events, ` +
+            `pipeline ${Math.round(stat.pipelineMs)}ms, total ${Math.round(performance.now() - t0)}ms`,
+        );
+      }
+      if (!warm) {
+        this.emitEvent(sessionId, { type: 'loading', loading: false });
+        const current = this.sessions.get(sessionId);
+        if (current) this.emit({ type: 'session.snapshot', state: current });
+      }
     }
+    const attached = this.sessions.get(sessionId)!;
+    if (warm) this.emit({ type: 'session.snapshot', state: attached });
+    return attached;
   }
 
   close(sessionId: string): void {
@@ -477,6 +582,9 @@ export class SessionManager {
     // resolve pending permission requests so the agent's turn can unwind
     this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
     this.sessions.delete(sessionId);
+    this.hydrated.delete(sessionId);
+    this.attached.delete(sessionId);
+    this.needsReplay.delete(sessionId);
     this.echoExpect.delete(sessionId);
     this.sideActive.delete(sessionId);
     this.agent.untrack(sessionId);
@@ -544,7 +652,7 @@ export class SessionManager {
     }
     if (!q || q.length > 4000) throw new Error('invalid question');
     if (this.sideActive.has(sessionId)) throw new Error('side question already running');
-    if (this.agent.status.phase !== 'ready') throw new Error('agent is not ready');
+    if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     this.sideActive.add(sessionId);
     this.emitEvent(sessionId, { type: 'asideStarted', question: q });
     void this.agent
@@ -596,11 +704,10 @@ export class SessionManager {
     const s = this.sessions.get(sessionId);
     const item = s?.queue.find((p) => p.id === id);
     if (!s || !item) throw new Error('queued message not found');
+    if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     // Steering (CLI ≥3000.11.92): a mid-turn prompt joins the running turn —
     // no cancel, no lost progress. Fall back to cancel+resend on old agents.
     if (this.active.has(sessionId) && this.agent.agentInfo?.caps.midTurnPrompts) {
-      if (s.loading) throw new Error('session is not open');
-      if (this.agent.status.phase !== 'ready') throw new Error('agent is not ready');
       this.emitEvent(sessionId, {
         type: 'queueChanged',
         queue: s.queue.filter((p) => p.id !== id),
@@ -641,15 +748,22 @@ export class SessionManager {
     } else this.startNext(sessionId);
   }
 
+  private canDispatch(sessionId: string): boolean {
+    return (
+      this.agent.status.phase === 'ready' &&
+      this.attached.has(sessionId) &&
+      !this.opening.has(sessionId)
+    );
+  }
+
   private startNext(sessionId: string): void {
     const s = this.sessions.get(sessionId);
     if (
       !s ||
-      s.loading ||
+      !this.canDispatch(sessionId) ||
       this.active.has(sessionId) ||
       this.interrupting.has(sessionId) ||
-      this.stepMutations.has(sessionId) ||
-      this.agent.status.phase !== 'ready'
+      this.stepMutations.has(sessionId)
     )
       return;
     const [next, ...rest] = s.queue;
@@ -705,6 +819,7 @@ export class SessionManager {
       this.stepMutations.has(sessionId)
     )
       throw new Error('session is not open or already working');
+    if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     this.active.add(sessionId);
     this.emitEvent(sessionId, { type: 'turnStarted' });
     let success = false;
@@ -748,11 +863,10 @@ export class SessionManager {
     if (
       !state ||
       state.loading ||
-      this.agent.status.phase !== 'ready' ||
+      !this.canDispatch(sessionId) ||
       this.active.has(sessionId) ||
       this.sideActive.has(sessionId) ||
       this.interrupting.has(sessionId) ||
-      this.opening.has(sessionId) ||
       this.stepMutations.has(sessionId)
     ) {
       throw new Error('session is not idle and open');
@@ -818,7 +932,9 @@ export class SessionManager {
     this.stepMutations.add(sessionId);
     try {
       const result = await this.agent.revertStep(sessionId, preview.target);
-      await this.doOpen(sessionId, cwd, true);
+      this.needsReplay.add(sessionId);
+      this.attached.delete(sessionId);
+      await this.attach(sessionId, cwd, 'rewind');
       if (!result.success) throw new Error('reverted session; could not read file undo outcomes');
       return {
         issues: result.data.outcomes
@@ -942,13 +1058,12 @@ export class SessionManager {
   async reopenAll(): Promise<void> {
     const tracked = this.openStates();
     for (const s of tracked) {
+      if (this.agent.status.phase !== 'ready') return;
+      if (!this.sessions.has(s.sessionId)) continue;
       try {
-        await this.open(s.sessionId, s.cwd);
+        await this.attach(s.sessionId, s.cwd, 'reconnect');
       } catch (e) {
-        this.emitEvent(s.sessionId, {
-          type: 'error',
-          message: `reopen failed: ${(e as Error).message}`,
-        });
+        this.log.warn(`reopen failed ${s.sessionId}: ${(e as Error).message}`);
       }
     }
   }
