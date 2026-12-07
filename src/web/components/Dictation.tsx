@@ -1,5 +1,5 @@
 import { Loader2, Mic, Square, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -26,15 +26,42 @@ export function DictationButton({
   const phase = dictation.state.phase;
   const busy = phase === 'preparing' || phase === 'transcribing';
   const listening = phase === 'listening';
+  const press = useRef<{ pointerId: number; controller: AbortController } | null>(null);
+  const endPress = (pointerId: number, cancelled: boolean) => {
+    if (press.current?.pointerId !== pointerId) return;
+    press.current.controller.abort();
+    press.current = null;
+    if (cancelled) {
+      if (phase !== 'consent' && phase !== 'pack' && phase !== 'insecure') dictation.cancel();
+    } else void dictation.stop();
+  };
   return (
     <Button
       variant={listening ? 'destructive' : 'ghost'}
       size="icon"
-      className="size-11 shrink-0"
-      disabled={disabled}
+      className="mb-1 size-11 shrink-0 touch-none select-none rounded-full"
+      disabled={disabled || !dictation.canActivate}
       aria-label={t(listening ? 'dictation.stop' : busy ? 'dictation.cancel' : 'dictation.start')}
-      title={t(listening ? 'dictation.stop' : 'dictation.start')}
-      onClick={() => {
+      aria-description={!busy && !listening ? t('dictation.hold') : undefined}
+      title={t(listening ? 'dictation.stop' : busy ? 'dictation.cancel' : 'dictation.hold')}
+      onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0 || press.current) return;
+        if (listening) {
+          void dictation.stop();
+          return;
+        }
+        if (phase !== 'idle' && phase !== 'error') return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const controller = new AbortController();
+        press.current = { pointerId: event.pointerId, controller };
+        void dictation.start(controller.signal);
+      }}
+      onPointerUp={(event) => endPress(event.pointerId, false)}
+      onPointerCancel={(event) => endPress(event.pointerId, true)}
+      onLostPointerCapture={(event) => endPress(event.pointerId, true)}
+      onContextMenu={(event) => event.preventDefault()}
+      onClick={(event) => {
+        if (event.detail !== 0 || press.current) return;
         if (listening) void dictation.stop();
         else if (busy) dictation.cancel();
         else void dictation.start();

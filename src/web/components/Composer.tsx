@@ -623,6 +623,7 @@ export function Composer({
               overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
             }`}
           />
+          <DictationButton dictation={dictation} disabled={!agentReady} />
           <Button
             size="icon"
             className="mb-1 size-11 shrink-0 rounded-full"
@@ -711,7 +712,6 @@ export function Composer({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <DictationButton dictation={dictation} disabled={!agentReady} />
           <StatusStrip state={state} sessionId={sessionId} />
           {state?.usage && <UsageBar state={state} />}
           {working && (
