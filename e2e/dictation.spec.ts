@@ -86,7 +86,14 @@ test.beforeEach(async ({ page }) => {
       }
     }
     Object.defineProperty(window, 'Worker', { value: StubWorker, configurable: true });
-    navigator.mediaDevices.getUserMedia = async () => new MediaStream();
+    navigator.mediaDevices.getUserMedia = async () => {
+      Reflect.set(
+        window,
+        '__dictationCaptures',
+        (Reflect.get(window, '__dictationCaptures') ?? 0) + 1,
+      );
+      return new MediaStream();
+    };
     const RealContext = window.AudioContext;
     class StubContext extends RealContext {
       createMediaStreamSource() {
@@ -106,43 +113,45 @@ test('back-to-back transcript callbacks preserve both fragments and the caret', 
   const input = page.locator('textarea');
   await input.fill('Hello world');
   await input.evaluate((el) => el.setSelectionRange(5, 5));
-  await page.getByRole('button', { name: 'Dictate by voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Dictate by voice', exact: true }).press('Space');
   await page.getByRole('button', { name: 'Download model', exact: true }).click();
-  await page.getByRole('button', { name: 'Stop dictation', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop dictation', exact: true }).press('Space');
   await expect(input).toHaveValue('Hello First fragment second fragment world');
 });
 
-test('mic shares the action row; consent, transcript insertion, reload and deletion', async ({
+test('mic sits next to Send; consent, transcript insertion, reload and deletion', async ({
   page,
 }) => {
   await page.goto(`${base}/#/`);
   await startSession(page);
   const input = page.locator('textarea').first();
   const mic = page.getByRole('button', { name: 'Dictate by voice', exact: true });
-  const attach = page.getByRole('button', { name: 'Attach and more actions' });
-  expect((await mic.boundingBox())?.y).toBe((await attach.boundingBox())?.y);
+  const send = await page.getByRole('button', { name: 'Send', exact: true }).boundingBox();
+  const micBox = await mic.boundingBox();
+  expect(micBox?.y).toBe(send?.y);
+  expect(micBox && send ? send.x - (micBox.x + micBox.width) : Infinity).toBeLessThan(8);
   await input.fill('Hello world');
   await input.evaluate((el) => el.setSelectionRange(5, 5));
-  await mic.click();
+  await mic.press('Space');
   await expect(page.getByRole('dialog')).toContainText('80–160 MB');
   await page.getByRole('button', { name: 'Download model', exact: true }).click();
-  await page.getByRole('button', { name: 'Stop dictation', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop dictation', exact: true }).press('Space');
   await expect(input).toHaveValue('Hello Good morning world');
   await expect(
     page.locator('div.bg-primary').filter({ hasText: 'Hello Good morning world' }),
   ).toHaveCount(0);
   await input.fill('');
-  await mic.click();
-  await page.getByRole('button', { name: 'Stop dictation', exact: true }).click();
+  await mic.press('Space');
+  await page.getByRole('button', { name: 'Stop dictation', exact: true }).press('Space');
   await expect(input).toHaveValue('Good morning');
   expect(await page.evaluate(() => Reflect.get(window, '__dictationWorkers'))).toBe(1);
   await page.reload();
   // The unsent draft is restored per session.
   await expect(input).toHaveValue('Good morning');
   await input.fill('');
-  await mic.click();
+  await mic.press('Space');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Stop dictation', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop dictation', exact: true }).press('Space');
   await expect(input).toHaveValue('Good morning');
   await page.goto(`${base}/#/settings`);
   await page.getByLabel('Dictation language').selectOption('es');
@@ -158,10 +167,50 @@ test('mic shares the action row; consent, transcript insertion, reload and delet
 test('cancel prevents a late worker from starting capture', async ({ page }) => {
   await page.goto(`${base}/#/`);
   await startSession(page);
-  await page.getByRole('button', { name: 'Dictate by voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Dictate by voice', exact: true }).press('Space');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.locator('textarea')).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Dictate by voice', exact: true })).toBeVisible();
+});
+
+test('touch release creates an editable Spanish draft; setup and cancellation do not record', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('dp.dictation.language', 'es'));
+  await page.goto(`${base}/#/`);
+  await startSession(page);
+  const input = page.locator('textarea');
+  const mic = page.getByRole('button', { name: 'Dictate by voice', exact: true });
+  await mic.tap();
+  await page.getByRole('button', { name: 'Download model', exact: true }).click();
+  await expect(mic).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, '__dictationCaptures'))).toBeUndefined();
+
+  const cdp = await page.context().newCDPSession(page);
+  const hold = async () => {
+    const box = await mic.boundingBox();
+    if (!box) throw new Error('Microphone button is not visible');
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+    });
+    await expect(page.getByRole('button', { name: 'Stop dictation', exact: true })).toBeVisible();
+  };
+
+  await input.fill('Draft');
+  await hold();
+  await expect(input).toHaveValue('Draft');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(mic).toBeVisible();
+  await expect(input).toHaveValue('Draft');
+
+  await hold();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(input).toHaveValue('Draft Buenos días');
+  await input.press('End');
+  await input.pressSequentially('!');
+  await expect(input).toHaveValue('Draft Buenos días!');
+  await expect(page.locator('div.bg-primary').filter({ hasText: 'Buenos días' })).toHaveCount(0);
 });
 
 test('insecure LAN context keeps mic visible and explains keyboard dictation', async ({ page }) => {
@@ -170,7 +219,7 @@ test('insecure LAN context keeps mic visible and explains keyboard dictation', a
   );
   await page.goto(`${base}/#/`);
   await startSession(page);
-  await page.getByRole('button', { name: 'Dictate by voice', exact: true }).click();
+  await page.getByRole('button', { name: 'Dictate by voice', exact: true }).tap();
   await expect(page.getByRole('dialog')).toContainText('Gboard/iOS');
   await expect(page.getByRole('dialog')).toContainText('Pairing does not add HTTPS');
 });
@@ -208,7 +257,7 @@ for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
     await startSession(page);
     const input = page.locator('textarea');
     await input.fill('Draft');
-    await page.getByRole('button', { name: 'Dictate by voice', exact: true }).click();
+    await page.getByRole('button', { name: 'Dictate by voice', exact: true }).press('Space');
     await expect(page.getByRole('button', { name: 'Stop dictation', exact: true })).toBeVisible();
     await page.evaluate((empty) => {
       Reflect.get(window, '__speech').onresult({
@@ -232,7 +281,7 @@ for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
     } else if (outcome === 'cancel') {
       await page.getByRole('button', { name: 'Cancel dictation', exact: true }).click();
     } else {
-      await page.getByRole('button', { name: 'Stop dictation', exact: true }).click();
+      await page.getByRole('button', { name: 'Stop dictation', exact: true }).press('Space');
     }
     await expect(input).toHaveValue(
       outcome === 'stop'

@@ -339,10 +339,13 @@ pairing, and there is no built-in TLS. See the security section below.
 
 ## On-device voice dictation
 
-The composer microphone inserts editable text at the cursor; it never sends a
-message. Spanish and English follow the app language by default, or choose
-Auto/Español/English in **Settings → Voice dictation**. Stop finishes a recording
-(up to 60 seconds); cancel discards it.
+Press and hold the microphone next to Send, then release to insert editable text
+at the cursor. Dictation never sends a message. Keyboard and assistive technology
+users can activate the microphone to start, then activate it again to stop.
+Recordings are capped at 60 seconds; cancel discards them. After first-time
+setup, hold the microphone again once the model and microphone are ready.
+Spanish and English follow the app language by default, or choose
+Auto/Español/English in **Settings → Voice dictation**.
 
 Pocket prefers the browser's strictly on-device SpeechRecognition, offering a
 local language-pack install when needed. Otherwise it asks once before downloading
