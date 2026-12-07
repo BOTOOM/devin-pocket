@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { getLang } from '@/i18n';
 import { languageChoice, save, saved } from './preferences';
 import {
@@ -12,6 +12,9 @@ import { type PcmCapture, startPcmCapture } from './whisper-audio';
 
 export function useDictation(insert: (text: string) => void) {
   const [state, dispatch] = useReducer(dictationReducer, initialDictation);
+  const [speechApi] = useState(() => findSpeechRecognitionApi());
+  const canCapturePcm = typeof navigator.mediaDevices?.getUserMedia === 'function';
+  const canActivate = !window.isSecureContext || speechApi !== null || canCapturePcm;
   const insertRef = useRef(insert);
   insertRef.current = insert;
   const generation = useRef(0);
@@ -129,7 +132,7 @@ export function useDictation(insert: (text: string) => void) {
     speechFinals.current = [];
     speechStopped.current = false;
     dispatch({ type: 'phase', phase: 'preparing', engine: 'speech' });
-    const api = findSpeechRecognitionApi();
+    const api = speechApi;
     if (!api) {
       await startWhisperOrConsent();
       return;
@@ -170,23 +173,25 @@ export function useDictation(insert: (text: string) => void) {
   };
 
   const startWhisperOrConsent = async () => {
-    if (saved('consent') !== 'true')
+    if (!canCapturePcm) fail();
+    else if (saved('consent') !== 'true')
       dispatch({ type: 'phase', phase: 'consent', engine: 'whisper' });
     else await startWhisper();
   };
 
   const start = async (signal?: AbortSignal) => {
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    if (!window.isSecureContext) {
       dispatch({ type: 'phase', phase: 'insecure' });
       return;
     }
+    if (!canActivate) return;
     if (state.phase === 'idle') generation.current++;
     else cancel();
     hold.current = signal;
     language.current = resolveLanguage(languageChoice(), getLang());
     const id = generation.current;
     dispatch({ type: 'phase', phase: 'preparing' });
-    const api = findSpeechRecognitionApi();
+    const api = speechApi;
     const [available] = api ? await checkSpeechLanguages(api, [language.current.speech]) : [];
     if (id !== generation.current) return;
     if (api && available?.availability === 'available') await startSpeech(false);
@@ -234,6 +239,7 @@ export function useDictation(insert: (text: string) => void) {
 
   return {
     state,
+    canActivate,
     start,
     stop,
     cancel,

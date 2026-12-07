@@ -40,7 +40,7 @@ export function DictationButton({
       variant={listening ? 'destructive' : 'ghost'}
       size="icon"
       className="mb-1 size-11 shrink-0 touch-none select-none rounded-full"
-      disabled={disabled}
+      disabled={disabled || !dictation.canActivate}
       aria-label={t(listening ? 'dictation.stop' : busy ? 'dictation.cancel' : 'dictation.start')}
       aria-description={!busy && !listening ? t('dictation.hold') : undefined}
       title={t(listening ? 'dictation.stop' : busy ? 'dictation.cancel' : 'dictation.hold')}

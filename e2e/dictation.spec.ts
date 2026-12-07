@@ -213,10 +213,31 @@ test('touch release creates an editable Spanish draft; setup and cancellation do
   await expect(page.locator('div.bg-primary').filter({ hasText: 'Buenos días' })).toHaveCount(0);
 });
 
+test('secure localhost disables dictation when there is no capture path', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: undefined });
+  });
+  await page.goto(`${base}/#/`);
+  await startSession(page);
+  const mic = page.getByRole('button', { name: 'Dictate by voice', exact: true });
+  await expect(page.locator('textarea')).toBeEnabled();
+  expect(
+    await page.evaluate(() => [
+      window.isSecureContext,
+      typeof Reflect.get(window, 'SpeechRecognition'),
+      typeof Reflect.get(window, 'webkitSpeechRecognition'),
+      typeof navigator.mediaDevices?.getUserMedia,
+    ]),
+  ).toEqual([true, 'undefined', 'undefined', 'undefined']);
+  await expect(mic).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 test('insecure LAN context keeps mic visible and explains keyboard dictation', async ({ page }) => {
-  await page.addInitScript(() =>
-    Object.defineProperty(window, 'isSecureContext', { value: false }),
-  );
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'isSecureContext', { value: false });
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: undefined });
+  });
   await page.goto(`${base}/#/`);
   await startSession(page);
   await page.getByRole('button', { name: 'Dictate by voice', exact: true }).tap();
@@ -227,6 +248,7 @@ test('insecure LAN context keeps mic visible and explains keyboard dictation', a
 for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
   test(`native speech buffers finals and handles ${outcome}`, async ({ page }) => {
     await page.addInitScript(() => {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: undefined });
       class LocalSpeech {
         static available = async () => 'available';
         static install = async () => true;
