@@ -495,7 +495,7 @@ export class SessionManager {
     return this.sessions.get(res.sessionId)!;
   }
 
-  /** Create a session and keep it in loading/locked state until the initial mode lands. */
+  /** Create a session and validate it before applying the mode and again before unlocking it. */
   async createWithMode(
     cwd: string,
     modeId: string,
@@ -505,6 +505,9 @@ export class SessionManager {
     try {
       validate?.(created);
       if (created.currentMode !== modeId) await this.setModeInternal(created.sessionId, modeId);
+      const applied = this.sessions.get(created.sessionId);
+      if (!applied) throw new Error('session closed while applying the initial mode');
+      validate?.(applied);
       this.emitEvent(created.sessionId, { type: 'loading', loading: false });
       const finished = this.sessions.get(created.sessionId);
       if (!finished) throw new Error('session closed while applying the initial mode');

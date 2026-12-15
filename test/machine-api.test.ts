@@ -403,6 +403,35 @@ it('rechecks the mode policy after creating the session and cleans up', async ()
   }
 });
 
+it('rechecks the mode policy again while applying the initial mode', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const beforeResponse = await api('/api/v1/sessions', { token: created.token });
+  const before = ((await beforeResponse.json()) as { sessions: unknown[] }).sessions.length;
+  const originalSetMode = agent.setMode.bind(agent);
+  const setMode = vi
+    .spyOn(agent, 'setMode')
+    .mockImplementation(async (sessionId: string, modeId: string) => {
+      updateMachinePolicy({ allowSetMode: false });
+      return originalSetMode(sessionId, modeId);
+    });
+
+  try {
+    const response = await api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'machine_mode_disabled' } });
+    const listedResponse = await api('/api/v1/sessions', { token: created.token });
+    const listed = ((await listedResponse.json()) as { sessions: unknown[] }).sessions.length;
+    expect(listed).toBe(before);
+  } finally {
+    setMode.mockRestore();
+  }
+});
+
 it('rejects initial modes when the agent cannot clean up a failed create', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write']);
   updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
