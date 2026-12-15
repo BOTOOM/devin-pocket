@@ -732,6 +732,19 @@ export class SessionManager {
     return item.id;
   }
 
+  /** Enqueue and immediately promote the item when it remains queued. */
+  async enqueueNow(sessionId: string, blocks: CB[]): Promise<string> {
+    const id = this.enqueue(sessionId, blocks);
+    const s = this.sessions.get(sessionId);
+    try {
+      if (s?.queue.some((p) => p.id === id)) await this.sendNow(sessionId, id);
+    } catch (error) {
+      this.removeQueued(sessionId, id);
+      throw error;
+    }
+    return id;
+  }
+
   removeQueued(sessionId: string, id: string): boolean {
     const s = this.sessions.get(sessionId);
     if (!s?.queue.some((p) => p.id === id)) return false;

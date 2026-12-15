@@ -450,7 +450,9 @@ export class PocketServer {
         }
         case 'prompt.enqueue': {
           validatePromptImages(cmd.blocks);
-          const id = sessions.enqueue(cmd.sessionId, cmd.blocks);
+          const id = cmd.immediate
+            ? await sessions.enqueueNow(cmd.sessionId, cmd.blocks)
+            : sessions.enqueue(cmd.sessionId, cmd.blocks);
           this.ack(ws, env.id, true, { id });
           break;
         }

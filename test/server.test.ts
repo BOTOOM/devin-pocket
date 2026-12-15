@@ -985,6 +985,44 @@ describe('devin-pocket server', () => {
     c.ws.close();
   });
 
+  it('immediate enqueue steers into the active turn without waiting in queue', async () => {
+    const c = wsClient(h.port);
+    await c.waitFor((m) => m.type === 'hello');
+    c.send({ type: 'session.new', cwd: process.cwd() }, 'direct-new');
+    const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+    if (snap.type !== 'session.snapshot') throw new Error('missing snapshot');
+    const sid = snap.state.sessionId;
+    c.send(
+      { type: 'prompt.enqueue', sessionId: sid, blocks: [{ type: 'text', text: 'QUEUE_HOLD' }] },
+      'direct-hold',
+    );
+    await c.waitFor(
+      (m) => m.type === 'session.event' && m.sessionId === sid && m.event.type === 'turnStarted',
+    );
+
+    c.send(
+      {
+        type: 'prompt.enqueue',
+        sessionId: sid,
+        blocks: [{ type: 'text', text: 'STEER_SLOW_1200' }],
+        immediate: true,
+      },
+      'direct-send',
+    );
+    const ack = await c.waitFor((m) => m.type === 'ack' && m.id === 'direct-send');
+    expect(ack.type === 'ack' && ack.ok).toBe(true);
+    expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(0);
+    await poll(
+      () =>
+        h.sessions
+          .openStates()
+          .find((s) => s.sessionId === sid)
+          ?.items.some((i) => i.kind === 'agent' && i.text.includes('Completed STEER_SLOW_1200')) ??
+        false,
+    );
+    c.ws.close();
+  });
+
   it('queues across reconnects, supports editing/removal, and interrupts to send now', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');

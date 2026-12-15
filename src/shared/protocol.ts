@@ -567,7 +567,7 @@ export type ClientCommand =
   | { type: 'steps.preview'; sessionId: string; stepId: string }
   | { type: 'steps.revert'; sessionId: string; previewId: string }
   | { type: 'prompt'; sessionId: string; blocks: ContentBlock[] }
-  | { type: 'prompt.enqueue'; sessionId: string; blocks: ContentBlock[] }
+  | { type: 'prompt.enqueue'; sessionId: string; blocks: ContentBlock[]; immediate?: boolean }
   | { type: 'prompt.update'; sessionId: string; id: string; blocks: ContentBlock[] }
   | { type: 'prompt.remove'; sessionId: string; id: string }
   | { type: 'prompt.sendNow'; sessionId: string; id: string }
