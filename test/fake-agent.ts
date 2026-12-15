@@ -1058,6 +1058,18 @@ const agent: Agent = {
       await sleep(FAST ? 400 : 1500);
       return { stopReason: 'end_turn' };
     }
+    if (ptext === 'QUEUE_SLOW_CANCEL') {
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: text('Working on a slow-to-stop task'),
+      });
+      for (let i = 0; i < 150 && !cancelled; i++) await sleep(FAST ? 40 : 100);
+      if (cancelled) {
+        await sleep(5600);
+        return { stopReason: 'cancelled' };
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (ptext === 'QUEUE_HOLD') {
       await update({
         sessionUpdate: 'agent_message_chunk',

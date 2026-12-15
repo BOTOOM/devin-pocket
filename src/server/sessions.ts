@@ -805,15 +805,23 @@ export class SessionManager {
       this.interrupting.add(sessionId);
       try {
         await this.cancel(sessionId);
-        // wait for the cancelled turn to unwind — prompt's finally clears `active`
-        for (let i = 0; i < 100 && this.active.has(sessionId); i++) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
-      } finally {
+      } catch (error) {
         this.interrupting.delete(sessionId);
-        this.startNext(sessionId);
+        throw error;
       }
+      // Dispatch is already decided; wait in the background however long the
+      // cancelled turn needs, then start the item still at the queue head.
+      void this.finishInterruption(sessionId);
     } else this.startNext(sessionId);
+  }
+
+  private async finishInterruption(sessionId: string): Promise<void> {
+    try {
+      while (this.active.has(sessionId)) await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      this.interrupting.delete(sessionId);
+      this.startNext(sessionId);
+    }
   }
 
   private canDispatch(sessionId: string): boolean {

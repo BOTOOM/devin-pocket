@@ -1135,6 +1135,85 @@ describe('devin-pocket server', () => {
     c.ws.close();
   });
 
+  it('immediate enqueue survives a slow cancellation on legacy agents', async () => {
+    const info = h.agent.agentInfo;
+    if (!info) throw new Error('missing agent info');
+    const spy = vi.spyOn(h.agent, 'agentInfo', 'get').mockReturnValue({
+      ...info,
+      caps: { ...info.caps, midTurnPrompts: false },
+    });
+    try {
+      const c = wsClient(h.port);
+      await c.waitFor((m) => m.type === 'hello');
+      c.send({ type: 'session.new', cwd: process.cwd() }, 'slow-cancel-new');
+      const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+      if (snap.type !== 'session.snapshot') throw new Error('missing snapshot');
+      const sid = snap.state.sessionId;
+      c.send(
+        {
+          type: 'prompt.enqueue',
+          sessionId: sid,
+          blocks: [{ type: 'text', text: 'QUEUE_SLOW_CANCEL' }],
+        },
+        'slow-cancel-hold',
+      );
+      await c.waitFor(
+        (m) => m.type === 'session.event' && m.sessionId === sid && m.event.type === 'turnStarted',
+      );
+
+      const started = Date.now();
+      c.send(
+        {
+          type: 'prompt.enqueue',
+          sessionId: sid,
+          blocks: [{ type: 'text', text: 'QUEUE_RESULT_after_slow_cancel' }],
+          immediate: true,
+        },
+        'slow-cancel-direct',
+      );
+      const ack = await c.waitFor((m) => m.type === 'ack' && m.id === 'slow-cancel-direct');
+      expect(ack.type === 'ack' && ack.ok).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(1);
+      expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.turn).toBe('working');
+
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' &&
+          m.sessionId === sid &&
+          m.event.type === 'turnEnded' &&
+          m.event.stopReason === 'cancelled',
+      );
+      await poll(
+        () =>
+          h.sessions
+            .openStates()
+            .find((s) => s.sessionId === sid)
+            ?.items.some(
+              (i) =>
+                i.kind === 'user' &&
+                i.blocks.some(
+                  (b) => b.type === 'text' && b.text === 'QUEUE_RESULT_after_slow_cancel',
+                ),
+            ) ?? false,
+      );
+      await poll(
+        () =>
+          h.sessions
+            .openStates()
+            .find((s) => s.sessionId === sid)
+            ?.items.some(
+              (i) =>
+                i.kind === 'agent' && i.text.includes('Completed QUEUE_RESULT_after_slow_cancel'),
+            ) ?? false,
+      );
+      expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(0);
+      c.ws.close();
+    } finally {
+      spy.mockRestore();
+    }
+  }, 12_000);
+
   it('queues across reconnects, supports editing/removal, and interrupts to send now', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');
