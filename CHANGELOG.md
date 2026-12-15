@@ -1,3 +1,15 @@
+## [0.22.0](https://github.com/BOTOOM/devin-pocket/compare/v0.21.0...v0.22.0) (2026-12-15)
+
+### Features
+
+* configurar envio directo o en cola ([d17036c](https://github.com/BOTOOM/devin-pocket/commit/d17036cce4921641f5abf98a297961633f359af2))
+* permitir envio directo de prompts encolados ([a29899d](https://github.com/BOTOOM/devin-pocket/commit/a29899d38bb326d0c2a1f54704447ffa4e8e4f80))
+
+### Bug Fixes
+
+* hacer que el envio directo salte la cola ([4a034f9](https://github.com/BOTOOM/devin-pocket/commit/4a034f9acab79501c65032dbc7b37746c0542d22))
+* reanudar envios directos tras cancelaciones lentas ([8c757f1](https://github.com/BOTOOM/devin-pocket/commit/8c757f17cfee18ead47b05ffbf4bc6c5bed6ccbe))
+
 ## [0.21.0](https://github.com/BOTOOM/devin-pocket/compare/v0.20.0...v0.21.0) (2026-12-15)
 
 ### Features
