@@ -1,3 +1,22 @@
+## [0.20.0](https://github.com/BOTOOM/devin-pocket/compare/v0.19.0...v0.20.0) (2026-12-15)
+
+### Features
+
+* expose machine events and transcript ([b785ee4](https://github.com/BOTOOM/devin-pocket/commit/b785ee4de7c1c1d04e0a9dbbf5d2d699520e3c18))
+
+### Bug Fixes
+
+* acotar payloads retenidos en eventos machine ([481e39b](https://github.com/BOTOOM/devin-pocket/commit/481e39b6dc4e70afa0790f509e0b6499f2b0d1a8))
+* avisar resincronizacion tras completar reapertura ([f07e2ce](https://github.com/BOTOOM/devin-pocket/commit/f07e2ce49432468e20df0e273cbb564f81c2acca))
+* bound machine event payloads ([b1d3658](https://github.com/BOTOOM/devin-pocket/commit/b1d36581570721253c77f988f479d93b5e4ce97c))
+* clear machine event log for failed opens ([f46825d](https://github.com/BOTOOM/devin-pocket/commit/f46825d79d788fef0d35932567432fef4ac1cd73))
+* hacer idempotente el truncado machine ([7c5dadf](https://github.com/BOTOOM/devin-pocket/commit/7c5dadff56e45bca96d1183defc0dc7ed9c9f787))
+* include raw tool output in machine transcripts ([4022d3c](https://github.com/BOTOOM/devin-pocket/commit/4022d3c8d3c0403296911b6410e323fb416c7654))
+* mantener cursores machine tras reabrir ([697525a](https://github.com/BOTOOM/devin-pocket/commit/697525a263753762c1348a0bdb40c71f82361854))
+* marcar recargas de historial machine ([9cf2b07](https://github.com/BOTOOM/devin-pocket/commit/9cf2b07bebc539f11bd16b82d57242b73e3a0da7))
+* mark machine event streams after transcript reverts ([abe93eb](https://github.com/BOTOOM/devin-pocket/commit/abe93ebbb5d938ce36525eba136f23dbbc5fee69))
+* preserve textual machine event fields ([01b9cb7](https://github.com/BOTOOM/devin-pocket/commit/01b9cb715a1c138267beffb13c78689444574796))
+
 ## [0.19.0](https://github.com/BOTOOM/devin-pocket/compare/v0.18.0...v0.19.0) (2026-12-15)
 
 ### Features
