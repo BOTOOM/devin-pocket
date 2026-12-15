@@ -60,6 +60,8 @@ devin acp child (stdio JSON-RPC)
   are not Devin API keys or a product login; they only authorize access to the
   already-authenticated local Pocket gateway. Management is loopback-admin-only
   (`devin-pocket agents ...`). Runs are in-memory and prompts are text-only.
+  Open sessions expose a 500-event ring (`eventsSince`, monotonically increasing
+  seq) and a reduced machine transcript; both disappear when the session closes.
 
 ## Repo map
 

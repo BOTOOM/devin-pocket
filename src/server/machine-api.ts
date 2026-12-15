@@ -5,12 +5,15 @@ import type {
   MachineApiScope,
   MachineRun,
   MachineSession,
+  MachineTranscriptItem,
 } from '../shared/machine-api.js';
 import type {
+  ContentBlock,
   ServerMessage,
   SessionEvent,
   SessionState,
   SessionSummary,
+  TranscriptItem,
 } from '../shared/protocol.js';
 import type { AgentAuthStore } from './agent-auth.js';
 import type { SessionManager } from './sessions.js';
@@ -71,6 +74,99 @@ function publicSession(state: SessionState | undefined, summary?: SessionSummary
     seq: state?.seq ?? 0,
     error: state?.error,
   };
+}
+
+function blockText(block: ContentBlock): string {
+  if (block.type === 'text') return block.text;
+  if (block.type === 'image') return `[image ${block.mimeType}]`;
+  if (block.type === 'audio') return `[audio ${block.mimeType}]`;
+  if (block.type === 'resource_link') return `[resource ${block.name}: ${block.uri}]`;
+  if ('text' in block.resource) return block.resource.text;
+  return `[resource ${block.resource.uri}]`;
+}
+
+function machineTranscriptItem(item: TranscriptItem): MachineTranscriptItem[] {
+  if (item.kind === 'user' || item.kind === 'sessionMessage') {
+    return [
+      {
+        id: item.id,
+        kind: item.kind === 'user' ? 'user' : 'sessionMessage',
+        text: item.blocks.map(blockText).join(''),
+        at: item.at,
+      },
+    ];
+  }
+  if (item.kind === 'agent' || item.kind === 'thought') {
+    return [
+      {
+        id: item.id,
+        kind: item.kind === 'agent' ? 'assistant' : 'thought',
+        text: item.text,
+        at: item.at,
+        streaming: item.streaming,
+      },
+    ];
+  }
+  if (item.kind === 'tool') {
+    const output = item.content
+      .filter((content) => content.type === 'content')
+      .map((content) => (content.type === 'content' ? blockText(content.content) : ''))
+      .join('');
+    return [
+      {
+        id: item.id,
+        kind: 'tool',
+        text: item.title,
+        at: item.at,
+        tool: {
+          id: item.toolCallId,
+          kind: item.toolKind,
+          title: item.title,
+          status: item.status,
+          command: item.command,
+          output,
+          locations: item.locations.map(
+            (location) => `${location.path}${location.line ? `:${location.line}` : ''}`,
+          ),
+          diffs: item.content.flatMap((content) =>
+            content.type === 'diff'
+              ? [
+                  {
+                    path: content.path,
+                    ...(content.oldText ? { oldText: content.oldText } : {}),
+                    newText: content.newText,
+                  },
+                ]
+              : [],
+          ),
+        },
+      },
+    ];
+  }
+  if (item.kind === 'subagent') {
+    const label = item.title ?? item.child.title ?? item.child.sessionId;
+    const state = item.activity?.state ?? item.child.turn;
+    return [
+      {
+        id: item.id,
+        kind: 'subagent',
+        text: `${label} (${state})`,
+        at: item.at,
+      },
+    ];
+  }
+  return [
+    {
+      id: item.id,
+      kind: 'system',
+      text: item.text,
+      at: item.at,
+    },
+  ];
+}
+
+function machineTranscript(state: SessionState): MachineTranscriptItem[] {
+  return state.items.flatMap(machineTranscriptItem);
 }
 
 /** Tracks asynchronous machine prompts. Runs are intentionally in-memory. */
@@ -345,6 +441,27 @@ export class MachineApi {
           this.deps.sessions.validateWorkspaceCwd(body.cwd),
         );
         this.json(res, { session: publicSession(state) });
+        return;
+      }
+
+      if (resource === 'sessions' && id && action === 'events' && req.method === 'GET') {
+        this.requireScope(agent, 'sessions:read');
+        const afterSeq = Math.max(0, Number(url.searchParams.get('afterSeq') ?? '0') || 0);
+        const limit = Math.min(
+          Math.max(Number(url.searchParams.get('limit') ?? '100') || 100, 1),
+          200,
+        );
+        const result = this.deps.sessions.eventsSince(id, afterSeq, limit);
+        if (!result) throw new MachineApiError(404, 'session_not_open', 'session is not open');
+        this.json(res, { sessionId: id, ...result });
+        return;
+      }
+
+      if (resource === 'sessions' && id && action === 'transcript' && req.method === 'GET') {
+        this.requireScope(agent, 'sessions:read');
+        const state = this.deps.sessions.openStates().find((s) => s.sessionId === id);
+        if (!state) throw new MachineApiError(404, 'session_not_open', 'session is not open');
+        this.json(res, { session: publicSession(state), items: machineTranscript(state) });
         return;
       }
 

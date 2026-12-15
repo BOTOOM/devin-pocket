@@ -7,7 +7,13 @@ import { PocketServer } from '../src/server/http.js';
 import { Logger, StderrSink } from '../src/server/log.js';
 import { stateDir } from '../src/server/paths.js';
 import { SessionManager } from '../src/server/sessions.js';
-import type { AgentsResponse, CreateAgentResponse, MachineRun } from '../src/shared/machine-api.js';
+import type {
+  AgentsResponse,
+  CreateAgentResponse,
+  MachineEventsResponse,
+  MachineRun,
+  MachineTranscriptResponse,
+} from '../src/shared/machine-api.js';
 
 let root: string;
 let server: PocketServer;
@@ -185,6 +191,37 @@ it('runs prompts asynchronously and returns the same run for an idempotent retry
   const finished = await waitRun(token, run.id);
   expect(finished).toMatchObject({ status: 'done', stopReason: 'end_turn' });
   expect(finished.completedAt).toBeGreaterThan(0);
+
+  const eventsResponse = await api(`/api/v1/sessions/${session.sessionId}/events?afterSeq=0`, {
+    token,
+  });
+  expect(eventsResponse.status).toBe(200);
+  const events = (await eventsResponse.json()) as MachineEventsResponse;
+  expect(events.events.length).toBeGreaterThan(1);
+  expect(events.events.some((entry) => entry.event.type === 'userPrompt')).toBe(true);
+  expect(events.events.some((entry) => entry.event.type === 'turnEnded')).toBe(true);
+  expect(events.latestSeq).toBe(events.events.at(-1)?.seq);
+  expect(events.truncated).toBe(false);
+
+  const incremental = (await (
+    await api(`/api/v1/sessions/${session.sessionId}/events?afterSeq=${events.latestSeq}`, {
+      token,
+    })
+  ).json()) as MachineEventsResponse;
+  expect(incremental.events).toEqual([]);
+
+  const transcriptResponse = await api(`/api/v1/sessions/${session.sessionId}/transcript`, {
+    token,
+  });
+  expect(transcriptResponse.status).toBe(200);
+  const transcript = (await transcriptResponse.json()) as MachineTranscriptResponse;
+  expect(transcript.session.sessionId).toBe(session.sessionId);
+  expect(
+    transcript.items.some((item) => item.kind === 'user' && item.text.includes('machine api')),
+  ).toBe(true);
+  expect(transcript.items.some((item) => item.kind === 'assistant' && item.text.length > 0)).toBe(
+    true,
+  );
 });
 
 it('rejects a second machine prompt while the session is busy and accepts cancellation', async () => {

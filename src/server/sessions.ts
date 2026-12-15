@@ -34,6 +34,7 @@ import { validateCwd } from './workspace.js';
 
 type Send = (msg: ServerMessage) => void;
 type AttachMode = 'open' | 'reconnect' | 'rewind';
+const EVENT_LOG_LIMIT = 500;
 
 interface PendingPermission {
   sessionId: string;
@@ -86,6 +87,7 @@ function saveTitle(sessionId: string, title: string): void {
 
 export class SessionManager {
   private sessions = new Map<string, SessionState>();
+  private eventLog = new Map<string, { seq: number; event: SessionEvent; at: number }[]>();
   private subagentParents = new Map<string, string>();
   private listeners = new Set<Send>();
   private permissions = new Map<string, PendingPermission>();
@@ -192,6 +194,10 @@ export class SessionManager {
     const event: SessionEvent = path.length ? { type: 'childEvent', path, event: ev } : ev;
     const next = applyEvent(s, event);
     this.sessions.set(root, next);
+    const log = this.eventLog.get(root) ?? [];
+    log.push({ seq: next.seq, event, at: Date.now() });
+    if (log.length > EVENT_LOG_LIMIT) log.splice(0, log.length - EVENT_LOG_LIMIT);
+    this.eventLog.set(root, log);
     // During a session/load replay thousands of updates would each become a WS
     // message; clients only need the `loading` flag and the final snapshot.
     if (!s.loading || ev.type === 'loading') {
@@ -351,6 +357,20 @@ export class SessionManager {
 
   openStates(): SessionState[] {
     return [...this.sessions.values()];
+  }
+
+  eventsSince(sessionId: string, afterSeq: number, limit: number) {
+    const state = this.sessions.get(sessionId);
+    if (!state) return undefined;
+    const log = this.eventLog.get(sessionId) ?? [];
+    const events = log.filter((entry) => entry.seq > afterSeq).slice(0, limit);
+    const oldestSeq = log[0]?.seq;
+    return {
+      events,
+      latestSeq: state.seq,
+      oldestSeq,
+      truncated: oldestSeq !== undefined && afterSeq < oldestSeq - 1,
+    };
   }
 
   summaries(): SessionSummary[] {
@@ -593,6 +613,7 @@ export class SessionManager {
     // resolve pending permission requests so the agent's turn can unwind
     this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
     this.sessions.delete(sessionId);
+    this.eventLog.delete(sessionId);
     this.hydrated.delete(sessionId);
     this.attached.delete(sessionId);
     this.needsReplay.delete(sessionId);
