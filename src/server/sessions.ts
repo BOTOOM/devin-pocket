@@ -508,6 +508,7 @@ export class SessionManager {
       this.emitEvent(created.sessionId, { type: 'loading', loading: false });
       const finished = this.sessions.get(created.sessionId);
       if (!finished) throw new Error('session closed while applying the initial mode');
+      this.emit({ type: 'session.snapshot', state: finished });
       return finished;
     } finally {
       this.preparingInitialMode.delete(created.sessionId);

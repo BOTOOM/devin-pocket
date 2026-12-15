@@ -16,6 +16,7 @@ import type {
   MachineRun,
   MachineTranscriptResponse,
 } from '../src/shared/machine-api.js';
+import type { ServerMessage } from '../src/shared/protocol.js';
 
 let root: string;
 let server: PocketServer;
@@ -247,11 +248,14 @@ it('enforces the machine policy for session creation and initial modes', async (
   expect(await disabled.json()).toMatchObject({ error: { code: 'machine_mode_disabled' } });
 
   updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const messages: ServerMessage[] = [];
+  const stopListening = sessionManager.onEvent((message) => messages.push(message));
   const planned = await api('/api/v1/sessions', {
     method: 'POST',
     token,
     body: { cwd: process.cwd(), mode: 'plan' },
   });
+  stopListening();
   expect(planned.status).toBe(201);
   const plannedBody = (await planned.json()) as {
     session: { sessionId: string; currentMode?: string; modes?: string[] };
@@ -260,6 +264,15 @@ it('enforces the machine policy for session creation and initial modes', async (
   expect(plannedBody.session.modes).toEqual(
     expect.arrayContaining(['normal', 'plan', 'accept-edits', 'bypass']),
   );
+  const finalSnapshot = messages.findLast(
+    (message) =>
+      message.type === 'session.snapshot' &&
+      message.state.sessionId === plannedBody.session.sessionId,
+  );
+  expect(finalSnapshot).toMatchObject({
+    type: 'session.snapshot',
+    state: { currentMode: 'plan', loading: false },
+  });
 
   const bypass = await api('/api/v1/sessions', {
     method: 'POST',
