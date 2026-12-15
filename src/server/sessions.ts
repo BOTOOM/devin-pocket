@@ -860,12 +860,7 @@ export class SessionManager {
 
   async cancel(sessionId: string): Promise<void> {
     await this.agent.cancel(sessionId);
-    for (const [id, p] of this.permissions) {
-      if (p.sessionId !== sessionId) continue;
-      this.permissions.delete(id);
-      p.resolve({ outcome: { outcome: 'cancelled' } });
-      this.emitEvent(sessionId, { type: 'permissionResolved', requestId: id });
-    }
+    this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
   }
 
   private stepSession(sessionId: string): SessionState {

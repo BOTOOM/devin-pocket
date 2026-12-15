@@ -103,7 +103,7 @@ async function waitRun(token: string, runId: string): Promise<MachineRun> {
     const response = await api(`/api/v1/runs/${runId}`, { token });
     expect(response.status).toBe(200);
     const { run } = (await response.json()) as { run: MachineRun };
-    if (run.status !== 'running' && run.status !== 'awaitingPermission') return run;
+    if (!['running', 'awaitingPermission', 'awaitingInput'].includes(run.status)) return run;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error('run did not finish');
@@ -211,6 +211,44 @@ it('rejects a second machine prompt while the session is busy and accepts cancel
   expect(cancel.status).toBe(202);
   const finished = await waitRun(token, run.id);
   expect(finished.status).toBe('cancelled');
+});
+
+it('cancellation resolves a pending elicitation so the run can finish', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  const token = created.token;
+  const sessionResponse = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  const { session } = (await sessionResponse.json()) as {
+    session: { sessionId: string };
+  };
+
+  const started = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: { text: 'ELICIT_FORM' },
+  });
+  expect(started.status).toBe(202);
+  const { run } = (await started.json()) as { run: MachineRun };
+  let awaitingInput = false;
+  for (let i = 0; i < 80 && !awaitingInput; i++) {
+    const current = await api(`/api/v1/runs/${run.id}`, { token });
+    const body = (await current.json()) as { run: MachineRun };
+    awaitingInput = body.run.status === 'awaitingInput';
+    if (!awaitingInput) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect(awaitingInput).toBe(true);
+
+  const cancel = await api(`/api/v1/sessions/${session.sessionId}/cancel`, {
+    method: 'POST',
+    token,
+    body: {},
+  });
+  expect(cancel.status).toBe(202);
+  const finished = await waitRun(token, run.id);
+  expect(finished.status).not.toBe('awaitingInput');
 });
 
 it('opens an existing agent session through the machine API', async () => {
