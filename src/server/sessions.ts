@@ -472,7 +472,8 @@ export class SessionManager {
     // a second loadSession would replay the whole history into the same state.
     const pending = this.opening.get(sessionId);
     if (pending) return pending;
-    const p = this.doOpen(sessionId, cwd, mode);
+    const validCwd = validateCwd(cwd, this.workspaces);
+    const p = this.doOpen(sessionId, validCwd, mode);
     this.opening.set(sessionId, p);
     const clear = () => this.opening.delete(sessionId);
     p.then(clear, clear);
