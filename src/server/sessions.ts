@@ -507,6 +507,7 @@ export class SessionManager {
     };
     this.loadStats.set(sessionId, stat);
     const t0 = performance.now();
+    let opened = false;
     try {
       if (resume) this.restoreSubagentRoutes(state, stat.addedSubagents);
       const res = await (resume
@@ -515,6 +516,7 @@ export class SessionManager {
       ).catch((e) => {
         throw translateLockError(e, sessionId);
       });
+      opened = true;
       const current = this.sessions.get(sessionId);
       if (!current) throw new Error('session closed during attach');
       let attached = current;
@@ -567,9 +569,14 @@ export class SessionManager {
         );
       }
       if (!warm) {
-        this.emitEvent(sessionId, { type: 'loading', loading: false });
-        const current = this.sessions.get(sessionId);
-        if (current) this.emit({ type: 'session.snapshot', state: current });
+        if (!opened) {
+          this.sessions.delete(sessionId);
+          this.emit({ type: 'session.closed', sessionId });
+        } else {
+          this.emitEvent(sessionId, { type: 'loading', loading: false });
+          const current = this.sessions.get(sessionId);
+          if (current) this.emit({ type: 'session.snapshot', state: current });
+        }
       }
     }
     const attached = this.sessions.get(sessionId)!;
