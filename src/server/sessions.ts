@@ -424,13 +424,13 @@ export class SessionManager {
         });
       }
     }
-    // newest first; searches filter the response without shrinking the cached inventory
+    // newest first; agent-side searches must not replace the unfiltered inventory cache
     out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
     const filtered =
       qLower && !agentSearch
         ? out.filter((s) => (s.title ?? s.sessionId).toLowerCase().includes(qLower))
         : out;
-    this.lastList = out;
+    if (!qLower) this.lastList = out;
     this.emit({ type: 'sessions.list', sessions: filtered });
     return filtered;
   }
