@@ -299,8 +299,9 @@ export class MachineApi {
       if (resource === 'sessions' && !id && req.method === 'GET') {
         this.requireScope(agent, 'sessions:read');
         const open = this.deps.sessions.openStates();
+        const summaries = await this.deps.sessions.list();
         const byId = new Map(
-          this.deps.sessions.summaries().map((summary) => [
+          summaries.map((summary) => [
             summary.sessionId,
             publicSession(
               open.find((state) => state.sessionId === summary.sessionId),
