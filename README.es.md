@@ -411,7 +411,7 @@ devin-pocket agents revoke <id>
 ```
 
 El token `dpa_...` se muestra solo una vez; en disco se guarda únicamente su hash
-SHA-256. Los scopes son `sessions:read` (listar/leer sesiones y runs),
+SHA-256. Los scopes son `sessions:read` (listar/leer sesiones, runs, eventos y transcripts),
 `sessions:write` (crear/abrir/cancelar) y `prompts:write` (enviar prompts). Usa
 `Authorization: Bearer dpa_...` en cada solicitud `/api/v1`.
 
@@ -423,6 +423,8 @@ Endpoints principales:
 | `POST /api/v1/sessions` | crea sesión con `{"cwd":"..."}` |
 | `GET /api/v1/sessions/:id` | lee estado de sesión |
 | `POST /api/v1/sessions/:id/open` | adjunta/carga con `{"cwd":"..."}` |
+| `GET /api/v1/sessions/:id/events?afterSeq=N` | eventos incrementales de una sesión abierta (hasta 200) |
+| `GET /api/v1/sessions/:id/transcript` | transcript resumido apto para máquinas |
 | `POST /api/v1/sessions/:id/prompts` | inicia un prompt de texto asíncrono |
 | `GET /api/v1/runs/:runId` | consulta estado del run |
 | `POST /api/v1/sessions/:id/cancel` | cancela el turno activo |
@@ -447,6 +449,18 @@ valor devuelve el run original en vez de duplicar el prompt. Los estados son `ru
 `awaitingPermission`, `awaitingInput`, `done`, `cancelled` o `error`. Los runs no sobreviven un reinicio
 de Pocket. Una sesión ocupada rechaza un segundo prompt de máquina con
 `409 session_busy`; espera el run activo o cancélalo.
+
+Los eventos usan valores `seq` crecientes para una sesión abierta. Consulta
+`events?afterSeq=<ultimoSeq>` y conserva el `seq` más nuevo devuelto; solo se retienen
+los últimos 500 eventos, así que `truncated: true` significa que debes resincronizar
+desde `afterSeq=0` o usar el transcript. Un evento `transcriptReset` significa que
+Pocket revirtió o recargó el historial de la sesión; descarta el estado incremental y
+resincroniza desde el transcript. Los payloads
+binarios de medios/recursos se redactan y los textos largos se truncan en las respuestas
+de eventos. El transcript es una proyección reducida y apta
+para máquinas del texto de usuario/asistente, pensamientos, estado de herramientas,
+salida de comandos, ubicaciones y diffs. Ambos endpoints requieren que la sesión esté
+abierta en Pocket.
 
 La API de máquina exige credencial incluso en loopback, pero sigue sin ser una API para
 exponer directamente a internet. Publícala únicamente mediante tu túnel HTTPS con

@@ -422,7 +422,7 @@ devin-pocket agents revoke <id>
 ```
 
 The plaintext `dpa_...` token is printed only once; only its SHA-256 hash is stored.
-Scopes are `sessions:read` (list/read sessions and runs), `sessions:write`
+Scopes are `sessions:read` (list/read sessions, runs, events and transcripts), `sessions:write`
 (create/open/cancel) and `prompts:write` (send prompts). Use
 `Authorization: Bearer dpa_...` on every `/api/v1` request.
 
@@ -434,6 +434,8 @@ Core endpoints:
 | `POST /api/v1/sessions` | create a session with `{"cwd":"..."}` |
 | `GET /api/v1/sessions/:id` | read session status |
 | `POST /api/v1/sessions/:id/open` | attach/load with `{"cwd":"..."}` |
+| `GET /api/v1/sessions/:id/events?afterSeq=N` | incremental open-session events (up to 200) |
+| `GET /api/v1/sessions/:id/transcript` | machine-friendly transcript summary |
 | `POST /api/v1/sessions/:id/prompts` | start a text prompt asynchronously |
 | `GET /api/v1/runs/:runId` | poll run status |
 | `POST /api/v1/sessions/:id/cancel` | cancel the active turn |
@@ -458,6 +460,17 @@ the original run instead of duplicating the prompt. Run states are `running`,
 `awaitingPermission`, `awaitingInput`, `done`, `cancelled` or `error`. Runs are not persisted across
 a Pocket restart. A busy session rejects a second machine prompt with
 `409 session_busy`; wait for the active run or cancel it.
+
+Events use monotonically increasing `seq` values for an open session. Poll
+`events?afterSeq=<lastSeq>` and keep the newest returned `seq`; only the latest
+500 events are retained, so a response with `truncated: true` means you should
+resync from `afterSeq=0` or use the transcript. A `transcriptReset` event means
+Pocket rewound or reloaded the session history; discard incremental state and resync
+from the transcript. Binary media/resource
+payloads are redacted and long strings are truncated in event responses. The transcript is a reduced,
+machine-friendly projection of user/assistant text, thoughts, tool status,
+command output, locations and diffs. Both endpoints require the session to be
+open in Pocket.
 
 The machine API is credential-protected even on loopback, but it is still not a
 public-internet API by itself. Expose it only through your HTTPS/access-controlled

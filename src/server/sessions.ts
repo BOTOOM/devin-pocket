@@ -29,11 +29,13 @@ import type { AgentProcess } from './acp/agent.js';
 import { normalizeUpdate, userMessageIdOf } from './acp/normalize.js';
 import type { StepTarget } from './acp/steps.js';
 import type { Logger } from './log.js';
+import { sanitizeMachineEvent } from './machine-events.js';
 import { titlesFile } from './paths.js';
 import { validateCwd } from './workspace.js';
 
 type Send = (msg: ServerMessage) => void;
 type AttachMode = 'open' | 'reconnect' | 'rewind';
+const EVENT_LOG_LIMIT = 500;
 
 interface PendingPermission {
   sessionId: string;
@@ -86,6 +88,8 @@ function saveTitle(sessionId: string, title: string): void {
 
 export class SessionManager {
   private sessions = new Map<string, SessionState>();
+  private eventLog = new Map<string, { seq: number; event: SessionEvent; at: number }[]>();
+  private seqFloor = new Map<string, number>();
   private subagentParents = new Map<string, string>();
   private listeners = new Set<Send>();
   private permissions = new Map<string, PendingPermission>();
@@ -192,6 +196,10 @@ export class SessionManager {
     const event: SessionEvent = path.length ? { type: 'childEvent', path, event: ev } : ev;
     const next = applyEvent(s, event);
     this.sessions.set(root, next);
+    const log = this.eventLog.get(root) ?? [];
+    log.push({ seq: next.seq, event: sanitizeMachineEvent(event), at: Date.now() });
+    if (log.length > EVENT_LOG_LIMIT) log.splice(0, log.length - EVENT_LOG_LIMIT);
+    this.eventLog.set(root, log);
     // During a session/load replay thousands of updates would each become a WS
     // message; clients only need the `loading` flag and the final snapshot.
     if (!s.loading || ev.type === 'loading') {
@@ -202,7 +210,10 @@ export class SessionManager {
   private ensure(sessionId: string, cwd?: string): SessionState {
     let s = this.sessions.get(sessionId);
     if (!s) {
-      s = initialSessionState(sessionId, cwd ?? process.cwd());
+      s = {
+        ...initialSessionState(sessionId, cwd ?? process.cwd()),
+        seq: this.seqFloor.get(sessionId) ?? 0,
+      };
       this.sessions.set(sessionId, s);
     }
     return s;
@@ -353,6 +364,20 @@ export class SessionManager {
     return [...this.sessions.values()];
   }
 
+  eventsSince(sessionId: string, afterSeq: number, limit: number) {
+    const state = this.sessions.get(sessionId);
+    if (!state) return undefined;
+    const log = this.eventLog.get(sessionId) ?? [];
+    const events = log.filter((entry) => entry.seq > afterSeq).slice(0, limit);
+    const oldestSeq = log[0]?.seq;
+    return {
+      events,
+      latestSeq: state.seq,
+      oldestSeq,
+      truncated: oldestSeq !== undefined && afterSeq < oldestSeq - 1,
+    };
+  }
+
   summaries(): SessionSummary[] {
     return this.lastList
       .filter((s) => !this.isSubagent(s.sessionId))
@@ -488,6 +513,7 @@ export class SessionManager {
     // wait for it so it can't release the lock we're about to take.
     await this.closing.get(sessionId);
     const state = this.ensure(sessionId, cwd);
+    const continuedAfterClose = this.seqFloor.has(sessionId);
     const warm = this.hydrated.has(sessionId);
     const caps = this.agent.agentInfo?.caps;
     const needsReplay = this.needsReplay.has(sessionId) || mode !== 'reconnect';
@@ -553,6 +579,13 @@ export class SessionManager {
         attached = applyEvent(attached, { type: 'configOptions', options: res.configOptions });
       }
       this.sessions.set(sessionId, attached);
+      if (stat.staged && mode !== 'rewind') {
+        this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'reload' });
+      }
+      if (mode === 'rewind') {
+        this.eventLog.delete(sessionId);
+        this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'revert' });
+      }
       stat.addedSubagents.clear();
       this.agent.trackOpen(sessionId, cwd);
       this.hydrated.add(sessionId);
@@ -574,6 +607,7 @@ export class SessionManager {
       if (!warm) {
         if (!opened) {
           this.sessions.delete(sessionId);
+          this.eventLog.delete(sessionId);
           this.emit({ type: 'session.closed', sessionId });
         } else {
           this.emitEvent(sessionId, { type: 'loading', loading: false });
@@ -581,6 +615,9 @@ export class SessionManager {
           if (current) this.emit({ type: 'session.snapshot', state: current });
         }
       }
+    }
+    if (!warm && continuedAfterClose && opened) {
+      this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'reload' });
     }
     const attached = this.sessions.get(sessionId)!;
     if (warm) this.emit({ type: 'session.snapshot', state: attached });
@@ -592,7 +629,10 @@ export class SessionManager {
     this.revertPreviews.delete(sessionId);
     // resolve pending permission requests so the agent's turn can unwind
     this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
+    const current = this.sessions.get(sessionId);
+    if (current) this.seqFloor.set(sessionId, current.seq);
     this.sessions.delete(sessionId);
+    this.eventLog.delete(sessionId);
     this.hydrated.delete(sessionId);
     this.attached.delete(sessionId);
     this.needsReplay.delete(sessionId);
