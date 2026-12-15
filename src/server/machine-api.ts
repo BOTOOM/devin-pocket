@@ -131,6 +131,9 @@ class MachineRunManager {
     const existing = existingId ? this.runs.get(existingId) : undefined;
     if (existing) return { run: { ...existing }, created: false };
 
+    if (this.sessions.isSubagent(input.sessionId)) {
+      throw new MachineApiError(403, 'subagent_read_only', 'subagent sessions are read-only');
+    }
     const state = this.sessions.openStates().find((s) => s.sessionId === input.sessionId);
     if (!state) throw new MachineApiError(404, 'session_not_open', 'session is not open');
     if (state.loading)
@@ -249,6 +252,12 @@ export class MachineApi {
     return agent;
   }
 
+  private requireRootSession(sessionId: string): void {
+    if (this.deps.sessions.isSubagent(sessionId)) {
+      throw new MachineApiError(403, 'subagent_read_only', 'subagent sessions are read-only');
+    }
+  }
+
   async handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
     try {
       const agent = this.authenticate(req);
@@ -295,6 +304,7 @@ export class MachineApi {
 
       if (resource === 'sessions' && id && action === 'open' && req.method === 'POST') {
         this.requireScope(agent, 'sessions:write');
+        this.requireRootSession(id);
         const body = CreateSession.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
         const state = await this.deps.sessions.open(id, body.cwd);
@@ -318,6 +328,7 @@ export class MachineApi {
 
       if (resource === 'sessions' && id && action === 'cancel' && req.method === 'POST') {
         this.requireScope(agent, 'sessions:write');
+        this.requireRootSession(id);
         EmptyBody.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
         await this.deps.sessions.cancel(id);
