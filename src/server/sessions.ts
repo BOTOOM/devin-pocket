@@ -424,13 +424,13 @@ export class SessionManager {
         });
       }
     }
-    // newest first
+    // newest first; searches filter the response without shrinking the cached inventory
+    out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
     const filtered =
       qLower && !agentSearch
         ? out.filter((s) => (s.title ?? s.sessionId).toLowerCase().includes(qLower))
         : out;
-    filtered.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-    this.lastList = filtered;
+    this.lastList = out;
     this.emit({ type: 'sessions.list', sessions: filtered });
     return filtered;
   }
