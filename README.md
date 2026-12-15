@@ -410,8 +410,12 @@ Pocket can act as a small gateway for another program or AI agent:
 
 `remote agent → HTTPS tunnel → Pocket /api/v1 → ACP → Devin`
 
-Machine clients do not use browser pairing cookies or a Devin API key. Create a
-separate scoped credential on the host while Pocket is running:
+Machine clients do not use browser pairing cookies or a Devin API key. Use this order:
+
+1. Start Pocket on the host, for example `devin-pocket start` (add your normal remote-host
+   flags if needed).
+2. Expose it through your HTTPS/access-controlled tunnel only if the agent is remote.
+3. While that server is running, create a separate scoped credential on the same host:
 
 ```sh
 devin-pocket agents create \
@@ -420,6 +424,10 @@ devin-pocket agents create \
 devin-pocket agents list
 devin-pocket agents revoke <id>
 ```
+
+4. In Pocket Settings → API & MCP, choose whether machine agents may create sessions or
+   change modes, and which modes are allowed.
+5. Give the agent the tunnel URL plus the token.
 
 The plaintext `dpa_...` token is printed only once; only its SHA-256 hash is stored.
 Scopes are `sessions:read` (list/read sessions, runs, events and transcripts), `sessions:write`
@@ -477,7 +485,10 @@ Machine session responses include `currentMode` and the offered `modes`. Mode co
 limited by the server-side API & MCP policy in Settings. By default agents may create
 sessions but may not change modes; enabling mode changes allows only the mode ids selected
 there (`smart` initially, never `bypass` unless explicitly enabled). If creation with a
-mode fails, Pocket removes the newly created empty session instead of leaving it in the wrong mode.
+mode fails, Pocket removes the newly created empty session instead of leaving it in the
+wrong mode.
+Because that cleanup needs agent session-delete support, older agents can instead create the
+session first and then call the mode endpoint.
 
 The machine API is credential-protected even on loopback, but it is still not a
 public-internet API by itself. Expose it only through your HTTPS/access-controlled

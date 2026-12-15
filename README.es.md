@@ -400,7 +400,12 @@ Pocket puede actuar como una pequeña puerta de enlace para otro programa o agen
 `agente remoto → túnel HTTPS → Pocket /api/v1 → ACP → Devin`
 
 Los clientes de máquina no usan cookies de emparejamiento del navegador ni una API key
-de Devin. Crea una credencial separada con alcances en el host mientras Pocket corre:
+de Devin. Usa este orden:
+
+1. Inicia Pocket en el host, por ejemplo `devin-pocket start` (agrega tus flags normales de
+   modo remoto si los necesitas).
+2. Exponlo por tu túnel HTTPS con control de acceso solo si el agente es remoto.
+3. Mientras ese servidor corre, crea una credencial separada con alcances en el mismo host:
 
 ```sh
 devin-pocket agents create \
@@ -409,6 +414,10 @@ devin-pocket agents create \
 devin-pocket agents list
 devin-pocket agents revoke <id>
 ```
+
+4. En Configuración → API y MCP de Pocket, elige si los agentes pueden crear sesiones o
+   cambiar modos, y qué modos están permitidos.
+5. Entrega al agente la URL del túnel junto con el token.
 
 El token `dpa_...` se muestra solo una vez; en disco se guarda únicamente su hash
 SHA-256. Los scopes son `sessions:read` (listar/leer sesiones, runs, eventos y transcripts),
@@ -468,7 +477,9 @@ control de modos está limitado por la política de API y MCP en Configuración.
 los agentes pueden crear sesiones, pero no cambiar modos; al habilitar el cambio solo se
 permiten los ids seleccionados allí (`smart` inicialmente, nunca `bypass` salvo que lo
 habilites explícitamente). Si la creación con un modo falla, Pocket elimina la sesión vacía
-recién creada en vez de dejarla en un modo incorrecto.
+recién creada en vez de dejarla en un modo incorrecto. Como esa limpieza necesita soporte de
+borrado de sesiones en el agente, con agentes antiguos puedes crear primero la sesión y luego
+llamar el endpoint de modo.
 
 La API de máquina exige credencial incluso en loopback, pero sigue sin ser una API para
 exponer directamente a internet. Publícala únicamente mediante tu túnel HTTPS con
