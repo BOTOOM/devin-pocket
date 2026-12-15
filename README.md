@@ -23,7 +23,7 @@ must remain running; the PWA is not an offline agent.
 
 - Create, list, search, resume, rename and close sessions; workspace selection.
 - Streaming Markdown, tools/code/diffs, permission requests and task plans.
-- Queued messages, cancellation and capability-dependent send-now steering.
+- Queued messages, cancellation, configurable direct/queue sending and capability-dependent send-now steering.
 - Model, reasoning and Fast controls when exposed by the agent; price comparison.
 - File mentions, image attachments and an agent command palette.
 - Light/dark/system themes, Spanish and English UI (Spanish by default).

@@ -732,6 +732,23 @@ export class SessionManager {
     return item.id;
   }
 
+  /** Queue-jump a direct prompt without starting older queued prompts first. */
+  async enqueueNow(sessionId: string, blocks: CB[]): Promise<string> {
+    const s = this.sessions.get(sessionId);
+    if (!s || s.loading || this.stepMutations.has(sessionId))
+      throw new Error('session is not open');
+    if (blocks.length === 0) throw new Error('empty prompt');
+    const item: QueuedPrompt = { id: crypto.randomUUID(), blocks };
+    this.emitEvent(sessionId, { type: 'queueChanged', queue: [item, ...s.queue] });
+    try {
+      await this.sendNow(sessionId, item.id);
+    } catch (error) {
+      this.removeQueued(sessionId, item.id);
+      throw error;
+    }
+    return item.id;
+  }
+
   removeQueued(sessionId: string, id: string): boolean {
     const s = this.sessions.get(sessionId);
     if (!s?.queue.some((p) => p.id === id)) return false;
@@ -788,15 +805,23 @@ export class SessionManager {
       this.interrupting.add(sessionId);
       try {
         await this.cancel(sessionId);
-        // wait for the cancelled turn to unwind — prompt's finally clears `active`
-        for (let i = 0; i < 100 && this.active.has(sessionId); i++) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
-      } finally {
+      } catch (error) {
         this.interrupting.delete(sessionId);
-        this.startNext(sessionId);
+        throw error;
       }
+      // Dispatch is already decided; wait in the background however long the
+      // cancelled turn needs, then start the item still at the queue head.
+      void this.finishInterruption(sessionId);
     } else this.startNext(sessionId);
+  }
+
+  private async finishInterruption(sessionId: string): Promise<void> {
+    try {
+      while (this.active.has(sessionId)) await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      this.interrupting.delete(sessionId);
+      this.startNext(sessionId);
+    }
   }
 
   private canDispatch(sessionId: string): boolean {

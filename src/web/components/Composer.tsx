@@ -14,6 +14,7 @@ import {
   Folder,
   Image as ImageIcon,
   ListOrdered,
+  ListPlus,
   Pencil,
   Plus,
   Send,
@@ -60,6 +61,7 @@ export function Composer({
 }) {
   const t = useT();
   const enterToSend = useStore((s) => s.prefs.enterToSend);
+  const sendMode = useStore((s) => s.prefs.sendMode);
   const agentInfo = useStore((s) => s.agentInfo);
   // The chat remounts per session, so the draft is read once per session.
   const [draft] = useState(() => loadDraft(sessionId));
@@ -78,6 +80,8 @@ export function Composer({
   const [overflow, setOverflow] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const queueTriggerRef = useRef<HTMLButtonElement>(null);
+  const queueBaseline = useRef<number | null>(null);
+  const suppressQueueAutoOpen = useRef(false);
   const actionAfterClose = useRef<'mention' | 'command' | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,10 +121,22 @@ export function Composer({
     ? selectOptions(modelOpt).find((o) => o.value === currentValue(modelOpt))?.supportsImages
     : undefined;
   const queueCount = state?.queue.length ?? 0;
+  const hasContent = !!text.trim() || images.length > 0 || mentions.length > 0;
+  const asideDraft =
+    text.trim().startsWith('/btw ') && btwOk && images.length === 0 && mentions.length === 0;
+  const showStop = working === true && !hasContent && !editingId;
+  const showSendOptions = !editingId && !asideDraft && hasContent;
 
   useEffect(() => {
+    if (!state) return;
+    if (queueBaseline.current === null) {
+      queueBaseline.current = queueCount;
+      return;
+    }
+    if (queueCount > queueBaseline.current && !suppressQueueAutoOpen.current) setQueueOpen(true);
+    queueBaseline.current = queueCount;
     if (queueCount === 0) setQueueOpen(false);
-  }, [queueCount]);
+  }, [queueCount, state]);
 
   // Debounced /api/fs lookup; fsSeq discards out-of-order responses.
   const fetchMention = useCallback(
@@ -197,61 +213,84 @@ export function Composer({
     taRef.current?.focus();
   };
 
-  const submit = useCallback(async () => {
-    if (submitting.current || readingImages.current) return;
-    dictation.cancel();
-    const blocks: ContentBlock[] = [];
-    const trimmed = text.trim();
-    if (
-      onStepAction &&
-      !editingId &&
-      !images.length &&
-      !mentions.length &&
-      (trimmed === '/fork' || trimmed === '/revert')
-    ) {
-      setText('');
-      onStepAction(trimmed === '/fork' ? 'fork' : 'revert');
-      return;
-    }
-    const isAside = trimmed.startsWith('/btw ') && btwOk && !images.length && !mentions.length;
-    if (trimmed) blocks.push({ type: 'text', text: trimmed });
-    for (const m of mentions) blocks.push({ type: 'resource_link', uri: m.uri, name: m.name });
-    for (const img of images)
-      blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
-    if (blocks.length === 0) return;
-    const epoch = draftEpoch.current;
-    submitting.current = true;
-    setIsSubmitting(true);
-    try {
-      await send(
-        isAside
-          ? { type: 'aside.ask', sessionId, question: trimmed.slice(5) }
-          : editingId
-            ? { type: 'prompt.update', sessionId, id: editingId, blocks }
-            : { type: 'prompt.enqueue', sessionId, blocks },
-      );
-      if (draftEpoch.current !== epoch) return;
-      // Clear what was sent, not changes made while waiting for the ack.
-      setText((current) => (current === text ? '' : current));
-      if (!isAside) {
-        if (images.length) setImages((current) => current.filter((img) => !images.includes(img)));
-        if (mentions.length) {
-          setMentions((current) => current.filter((mention) => !mentions.includes(mention)));
-        }
-        setEditingId(null);
+  const submit = useCallback(
+    async (mode: typeof sendMode = sendMode) => {
+      if (submitting.current || readingImages.current) return;
+      dictation.cancel();
+      const blocks: ContentBlock[] = [];
+      const trimmed = text.trim();
+      if (
+        onStepAction &&
+        !editingId &&
+        !images.length &&
+        !mentions.length &&
+        (trimmed === '/fork' || trimmed === '/revert')
+      ) {
+        setText('');
+        onStepAction(trimmed === '/fork' ? 'fork' : 'revert');
+        return;
       }
-    } catch (e) {
-      const msg = (e as Error).message;
-      void import('sonner').then(({ toast }) =>
-        toast.error(!isAside && editingId && /not found/i.test(msg) ? t('composer.editGone') : msg),
-      );
-      // The queued item may already have been sent; drop edit mode so a retry enqueues fresh.
-      if (!isAside && draftEpoch.current === epoch) setEditingId(null);
-    } finally {
-      submitting.current = false;
-      setIsSubmitting(false);
-    }
-  }, [text, mentions, images, sessionId, btwOk, editingId, t, dictation.cancel, onStepAction]);
+      const isAside = trimmed.startsWith('/btw ') && btwOk && !images.length && !mentions.length;
+      if (trimmed) blocks.push({ type: 'text', text: trimmed });
+      for (const m of mentions) blocks.push({ type: 'resource_link', uri: m.uri, name: m.name });
+      for (const img of images)
+        blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
+      if (blocks.length === 0) return;
+      const epoch = draftEpoch.current;
+      submitting.current = true;
+      setIsSubmitting(true);
+      suppressQueueAutoOpen.current = mode === 'direct';
+      try {
+        await send(
+          isAside
+            ? { type: 'aside.ask', sessionId, question: trimmed.slice(5) }
+            : editingId
+              ? { type: 'prompt.update', sessionId, id: editingId, blocks }
+              : {
+                  type: 'prompt.enqueue',
+                  sessionId,
+                  blocks,
+                  ...(mode === 'direct' ? { immediate: true } : {}),
+                },
+        );
+        if (draftEpoch.current !== epoch) return;
+        // Clear what was sent, not changes made while waiting for the ack.
+        setText((current) => (current === text ? '' : current));
+        if (!isAside) {
+          if (images.length) setImages((current) => current.filter((img) => !images.includes(img)));
+          if (mentions.length) {
+            setMentions((current) => current.filter((mention) => !mentions.includes(mention)));
+          }
+          setEditingId(null);
+        }
+      } catch (e) {
+        const msg = (e as Error).message;
+        void import('sonner').then(({ toast }) =>
+          toast.error(
+            !isAside && editingId && /not found/i.test(msg) ? t('composer.editGone') : msg,
+          ),
+        );
+        // The queued item may already have been sent; drop edit mode so a retry enqueues fresh.
+        if (!isAside && draftEpoch.current === epoch) setEditingId(null);
+      } finally {
+        suppressQueueAutoOpen.current = false;
+        submitting.current = false;
+        setIsSubmitting(false);
+      }
+    },
+    [
+      text,
+      mentions,
+      images,
+      sessionId,
+      btwOk,
+      editingId,
+      t,
+      dictation.cancel,
+      onStepAction,
+      sendMode,
+    ],
+  );
 
   const cancelEdit = () => {
     dictation.cancel();
@@ -623,29 +662,73 @@ export function Composer({
               overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
             }`}
           />
-          <Button
-            size="icon"
-            className="mb-1 size-11 shrink-0 rounded-full"
-            aria-label={
-              editingId
-                ? t('composer.saveEdit')
-                : text.trim().startsWith('/btw ') && btwOk
-                  ? t('aside.ask')
-                  : working
-                    ? t('composer.queued')
-                    : t('composer.send')
-            }
-            disabled={
-              !agentReady ||
-              isSubmitting ||
-              isReadingImages ||
-              (!text.trim() && images.length === 0 && mentions.length === 0)
-            }
-            aria-busy={isSubmitting}
-            onClick={submit}
-          >
-            {editingId ? <Check className="size-5" /> : <Send className="size-5" />}
-          </Button>
+          <div className="mb-1 flex shrink-0 items-center gap-0.5">
+            <Button
+              size="icon"
+              variant={showStop ? 'destructive' : 'default'}
+              className="size-11 shrink-0 rounded-full"
+              aria-label={
+                showStop
+                  ? t('composer.stop')
+                  : editingId
+                    ? t('composer.saveEdit')
+                    : asideDraft
+                      ? t('aside.ask')
+                      : sendMode === 'direct'
+                        ? t('composer.sendDirect')
+                        : t('composer.sendToQueue')
+              }
+              disabled={
+                showStop ? false : !agentReady || isSubmitting || isReadingImages || !hasContent
+              }
+              aria-busy={isSubmitting}
+              onClick={() => {
+                if (showStop) {
+                  void send({ type: 'cancel', sessionId }).catch(() => {});
+                } else {
+                  void submit();
+                }
+              }}
+            >
+              {showStop ? (
+                <Square className="size-4 fill-current" />
+              ) : editingId ? (
+                <Check className="size-5" />
+              ) : sendMode === 'direct' || asideDraft ? (
+                <Send className="size-5" />
+              ) : (
+                <ListPlus className="size-5" />
+              )}
+            </Button>
+            {showSendOptions && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-11 w-9 shrink-0 rounded-full"
+                    aria-label={t('composer.sendOptions')}
+                    disabled={!agentReady || isSubmitting || isReadingImages}
+                  >
+                    <ChevronDown className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" side="top">
+                  {sendMode === 'direct' ? (
+                    <DropdownMenuItem className="min-h-11" onSelect={() => void submit('queue')}>
+                      <ListPlus className="size-5" />
+                      {t('composer.sendToQueue')}
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem className="min-h-11" onSelect={() => void submit('direct')}>
+                      <Send className="size-5" />
+                      {t('composer.sendDirect')}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         </div>
         <div className="flex min-w-0 items-center gap-0.5 p-1">
           <DropdownMenu>
@@ -714,17 +797,6 @@ export function Composer({
           <DictationButton dictation={dictation} disabled={!agentReady} />
           <StatusStrip state={state} sessionId={sessionId} />
           {state?.usage && <UsageBar state={state} />}
-          {working && (
-            <Button
-              variant="destructive"
-              size="icon"
-              className="size-11 shrink-0 rounded-full"
-              aria-label={t('composer.stop')}
-              onClick={() => send({ type: 'cancel', sessionId }).catch(() => {})}
-            >
-              <Square className="size-4 fill-current" />
-            </Button>
-          )}
         </div>
       </div>
 

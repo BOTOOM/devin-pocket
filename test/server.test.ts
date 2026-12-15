@@ -985,6 +985,235 @@ describe('devin-pocket server', () => {
     c.ws.close();
   });
 
+  it('immediate enqueue steers into the active turn without waiting in queue', async () => {
+    const c = wsClient(h.port);
+    await c.waitFor((m) => m.type === 'hello');
+    c.send({ type: 'session.new', cwd: process.cwd() }, 'direct-new');
+    const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+    if (snap.type !== 'session.snapshot') throw new Error('missing snapshot');
+    const sid = snap.state.sessionId;
+    c.send(
+      { type: 'prompt.enqueue', sessionId: sid, blocks: [{ type: 'text', text: 'QUEUE_HOLD' }] },
+      'direct-hold',
+    );
+    await c.waitFor(
+      (m) => m.type === 'session.event' && m.sessionId === sid && m.event.type === 'turnStarted',
+    );
+
+    c.send(
+      {
+        type: 'prompt.enqueue',
+        sessionId: sid,
+        blocks: [{ type: 'text', text: 'STEER_SLOW_1200' }],
+        immediate: true,
+      },
+      'direct-send',
+    );
+    const ack = await c.waitFor((m) => m.type === 'ack' && m.id === 'direct-send');
+    expect(ack.type === 'ack' && ack.ok).toBe(true);
+    expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(0);
+    await poll(
+      () =>
+        h.sessions
+          .openStates()
+          .find((s) => s.sessionId === sid)
+          ?.items.some((i) => i.kind === 'agent' && i.text.includes('Completed STEER_SLOW_1200')) ??
+        false,
+    );
+    c.ws.close();
+  });
+
+  it('immediate enqueue jumps a paused queue instead of starting older prompts first', async () => {
+    const c = wsClient(h.port);
+    await c.waitFor((m) => m.type === 'hello');
+    c.send({ type: 'session.new', cwd: process.cwd() }, 'jump-new');
+    const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+    if (snap.type !== 'session.snapshot') throw new Error('missing snapshot');
+    const sid = snap.state.sessionId;
+    c.send(
+      { type: 'prompt.enqueue', sessionId: sid, blocks: [{ type: 'text', text: 'QUEUE_HOLD' }] },
+      'jump-hold',
+    );
+    await c.waitFor(
+      (m) => m.type === 'session.event' && m.sessionId === sid && m.event.type === 'turnStarted',
+    );
+    for (const [text, id] of [
+      ['QUEUE_RESULT_old_one', 'jump-old-1'],
+      ['QUEUE_RESULT_old_two', 'jump-old-2'],
+    ] as const) {
+      c.send({ type: 'prompt.enqueue', sessionId: sid, blocks: [{ type: 'text', text }] }, id);
+      await c.waitFor((m) => m.type === 'ack' && m.id === id);
+    }
+    c.send({ type: 'cancel', sessionId: sid }, 'jump-cancel');
+    await c.waitFor(
+      (m) =>
+        m.type === 'session.event' &&
+        m.sessionId === sid &&
+        m.event.type === 'turnEnded' &&
+        m.event.stopReason === 'cancelled',
+    );
+    await poll(() => h.sessions.openStates().find((s) => s.sessionId === sid)?.turn === 'idle');
+    expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(2);
+
+    c.send(
+      {
+        type: 'prompt.enqueue',
+        sessionId: sid,
+        blocks: [{ type: 'text', text: 'QUEUE_RESULT_direct_first' }],
+        immediate: true,
+      },
+      'jump-direct',
+    );
+    const ack = await c.waitFor((m) => m.type === 'ack' && m.id === 'jump-direct');
+    expect(ack.type === 'ack' && ack.ok).toBe(true);
+    await poll(
+      () =>
+        h.sessions
+          .openStates()
+          .find((s) => s.sessionId === sid)
+          ?.items.some(
+            (i) =>
+              i.kind === 'user' &&
+              i.blocks.some((b) => b.type === 'text' && b.text === 'QUEUE_RESULT_direct_first'),
+          ) ?? false,
+    );
+    const userTexts = (h.sessions.openStates().find((s) => s.sessionId === sid)?.items ?? [])
+      .filter((i) => i.kind === 'user')
+      .flatMap((i) => i.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])));
+    expect(userTexts[0]).toBe('QUEUE_HOLD');
+    expect(userTexts[1]).toBe('QUEUE_RESULT_direct_first');
+    c.ws.close();
+  });
+
+  it('immediate enqueue bypasses a full waiting queue', async () => {
+    const c = wsClient(h.port);
+    await c.waitFor((m) => m.type === 'hello');
+    c.send({ type: 'session.new', cwd: process.cwd() }, 'full-new');
+    const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+    if (snap.type !== 'session.snapshot') throw new Error('missing snapshot');
+    const sid = snap.state.sessionId;
+    c.send(
+      { type: 'prompt.enqueue', sessionId: sid, blocks: [{ type: 'text', text: 'QUEUE_HOLD' }] },
+      'full-hold',
+    );
+    await c.waitFor(
+      (m) => m.type === 'session.event' && m.sessionId === sid && m.event.type === 'turnStarted',
+    );
+    for (let i = 0; i < 10; i++) {
+      const id = `full-${i}`;
+      c.send(
+        {
+          type: 'prompt.enqueue',
+          sessionId: sid,
+          blocks: [{ type: 'text', text: `QUEUE_RESULT_fill_${i}` }],
+        },
+        id,
+      );
+      await c.waitFor((m) => m.type === 'ack' && m.id === id);
+    }
+
+    c.send(
+      {
+        type: 'prompt.enqueue',
+        sessionId: sid,
+        blocks: [{ type: 'text', text: 'STEER_SLOW_1200' }],
+        immediate: true,
+      },
+      'full-direct',
+    );
+    const ack = await c.waitFor((m) => m.type === 'ack' && m.id === 'full-direct');
+    expect(ack.type === 'ack' && ack.ok).toBe(true);
+    expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(10);
+    await poll(
+      () =>
+        h.sessions
+          .openStates()
+          .find((s) => s.sessionId === sid)
+          ?.items.some((i) => i.kind === 'agent' && i.text.includes('Completed STEER_SLOW_1200')) ??
+        false,
+    );
+    c.ws.close();
+  });
+
+  it('immediate enqueue survives a slow cancellation on legacy agents', async () => {
+    const info = h.agent.agentInfo;
+    if (!info) throw new Error('missing agent info');
+    const spy = vi.spyOn(h.agent, 'agentInfo', 'get').mockReturnValue({
+      ...info,
+      caps: { ...info.caps, midTurnPrompts: false },
+    });
+    try {
+      const c = wsClient(h.port);
+      await c.waitFor((m) => m.type === 'hello');
+      c.send({ type: 'session.new', cwd: process.cwd() }, 'slow-cancel-new');
+      const snap = await c.waitFor((m) => m.type === 'session.snapshot');
+      if (snap.type !== 'session.snapshot') throw new Error('missing snapshot');
+      const sid = snap.state.sessionId;
+      c.send(
+        {
+          type: 'prompt.enqueue',
+          sessionId: sid,
+          blocks: [{ type: 'text', text: 'QUEUE_SLOW_CANCEL' }],
+        },
+        'slow-cancel-hold',
+      );
+      await c.waitFor(
+        (m) => m.type === 'session.event' && m.sessionId === sid && m.event.type === 'turnStarted',
+      );
+
+      const started = Date.now();
+      c.send(
+        {
+          type: 'prompt.enqueue',
+          sessionId: sid,
+          blocks: [{ type: 'text', text: 'QUEUE_RESULT_after_slow_cancel' }],
+          immediate: true,
+        },
+        'slow-cancel-direct',
+      );
+      const ack = await c.waitFor((m) => m.type === 'ack' && m.id === 'slow-cancel-direct');
+      expect(ack.type === 'ack' && ack.ok).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(1);
+      expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.turn).toBe('working');
+
+      await c.waitFor(
+        (m) =>
+          m.type === 'session.event' &&
+          m.sessionId === sid &&
+          m.event.type === 'turnEnded' &&
+          m.event.stopReason === 'cancelled',
+      );
+      await poll(
+        () =>
+          h.sessions
+            .openStates()
+            .find((s) => s.sessionId === sid)
+            ?.items.some(
+              (i) =>
+                i.kind === 'user' &&
+                i.blocks.some(
+                  (b) => b.type === 'text' && b.text === 'QUEUE_RESULT_after_slow_cancel',
+                ),
+            ) ?? false,
+      );
+      await poll(
+        () =>
+          h.sessions
+            .openStates()
+            .find((s) => s.sessionId === sid)
+            ?.items.some(
+              (i) =>
+                i.kind === 'agent' && i.text.includes('Completed QUEUE_RESULT_after_slow_cancel'),
+            ) ?? false,
+      );
+      expect(h.sessions.openStates().find((s) => s.sessionId === sid)?.queue).toHaveLength(0);
+      c.ws.close();
+    } finally {
+      spy.mockRestore();
+    }
+  }, 12_000);
+
   it('queues across reconnects, supports editing/removal, and interrupts to send now', async () => {
     const c = wsClient(h.port);
     await c.waitFor((m) => m.type === 'hello');

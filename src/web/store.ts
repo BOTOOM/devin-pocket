@@ -15,9 +15,12 @@ import { useSyncExternalStore } from 'react';
 import { t } from '@/i18n';
 import { onConnection, onMessage, send, startSocket } from '@/lib/ws';
 
+export type ComposerSendMode = 'direct' | 'queue';
+
 export interface UiPrefs {
   showThoughts: boolean;
   enterToSend: boolean;
+  sendMode: ComposerSendMode;
   workspaces: Workspace[];
   workspace?: string;
 }
@@ -47,9 +50,9 @@ const ACTIVE_KEY = 'dp.activeSession';
 function loadPrefs(): UiPrefs {
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
-    return { showThoughts: false, enterToSend: true, workspaces: [], ...p };
+    return { showThoughts: false, enterToSend: true, sendMode: 'queue', workspaces: [], ...p };
   } catch {
-    return { showThoughts: false, enterToSend: true, workspaces: [] };
+    return { showThoughts: false, enterToSend: true, sendMode: 'queue', workspaces: [] };
   }
 }
 

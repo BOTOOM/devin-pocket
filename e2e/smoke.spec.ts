@@ -250,7 +250,7 @@ test('queued message edits in place keeping its position', async ({ page }) => {
   await startSession(page);
   const input = page.locator('textarea');
   const queue = page.getByRole('region', { name: /En cola|Queued/i });
-  const addToQueue = page.getByRole('button', { name: /Añadir a la cola|Add to queue/i });
+  const addToQueue = page.getByRole('button', { name: /Enviar a la cola|Send to queue/i });
   const stop = page.getByRole('button', { name: /^(Detener|Stop)$/ });
   await input.fill('QUEUE_HOLD');
   await input.press('Enter');
@@ -260,7 +260,7 @@ test('queued message edits in place keeping its position', async ({ page }) => {
     await input.fill('FIRST_QUEUED');
     await input.press('Enter');
     await expect(page.getByTestId('queue-trigger')).toContainText('(1)');
-    await expect(queue).toHaveCount(0);
+    await expect(queue).toBeVisible();
     await expect.poll(() => !!releaseFirstAck).toBe(true);
 
     await input.fill('SECOND_QUEUED');
@@ -274,7 +274,7 @@ test('queued message edits in place keeping its position', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.getByTestId('plan-sidebar')).toHaveCount(0);
     await expect(page.getByTestId('composer-dock').getByTestId('queue-trigger')).toBeVisible();
-    await page.getByTestId('queue-trigger').click();
+    await expect(queue).toBeVisible();
     const rows = queue.locator(':scope > div');
     const row = rows.filter({ hasText: 'SECOND_QUEUED' });
     await row.getByRole('button', { name: /Editar mensaje|Edit message/i }).click();
@@ -404,7 +404,9 @@ for (const width of [390, 1440]) {
         await input.press('Enter');
         await expect(trigger).toContainText(`(${i + 1})`);
       }
-      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(queue).toBeVisible();
+      await trigger.click();
       await expect(queue).toHaveCount(0);
       await trigger.focus();
       await page.keyboard.press('Enter');
@@ -456,8 +458,8 @@ for (const width of [390, 1440]) {
       await input.fill('AFTER_EMPTY');
       await input.press('Enter');
       await expect(trigger).toContainText('(1)');
-      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-      await expect(queue).toHaveCount(0);
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(queue).toBeVisible();
     } finally {
       if (await stop.isVisible()) {
         await stop.click();
@@ -472,16 +474,60 @@ test('queue can interrupt an active turn on mobile', async ({ page }) => {
   await startSession(page);
   await page.locator('textarea').fill('QUEUE_HOLD');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: /Añadir a la cola|Add to queue/i })).toBeVisible();
+  const stop = page.getByRole('button', { name: /^(Detener|Stop)$/ });
+  await expect(stop).toBeVisible();
   await page.locator('textarea').fill('QUEUE_RESULT_mobile');
+  await expect(stop).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Enviar a la cola|Send to queue/i })).toBeVisible();
   await page.keyboard.press('Enter');
   const queue = page.getByRole('region', { name: /En cola|Queued/i });
-  await expect(queue).toHaveCount(0);
-  await page.getByTestId('queue-trigger').click();
   await expect(queue.getByText('QUEUE_RESULT_mobile')).toBeVisible();
   await queue.getByRole('button', { name: /Enviar ahora|Send now/i }).click();
   await expect(page.getByText('Completed QUEUE_RESULT_mobile')).toBeVisible({ timeout: 15_000 });
   await expect(queue).toHaveCount(0);
+});
+
+test('send mode setting and dropdown choose direct or queue', async ({ page }) => {
+  const sent: { text: string; immediate: boolean }[] = [];
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((msg) => {
+      const { cmd } = JSON.parse(String(msg)) as ClientEnvelope;
+      if (cmd.type === 'prompt.enqueue' && cmd.blocks[0]?.type === 'text') {
+        sent.push({ text: cmd.blocks[0].text, immediate: cmd.immediate === true });
+      }
+      server.send(msg);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await page.goto('/#/settings');
+  await expect(page.getByRole('radio', { name: /^(Cola|Queue)$/ })).toHaveAttribute(
+    'data-state',
+    'on',
+  );
+  await page.getByRole('radio', { name: /^(Directo|Direct)$/ }).click();
+  await page.goto('/#/');
+  await startSession(page);
+  const input = page.locator('textarea');
+  await input.fill('QUEUE_HOLD');
+  await input.press('Enter');
+  await expect(page.getByText('Working on queued task')).toBeVisible();
+
+  await input.fill('DIRECT_DEFAULT');
+  await expect(page.getByRole('button', { name: /Enviar directo|Send direct/i })).toBeVisible();
+  await input.press('Enter');
+  await expect.poll(() => sent.find((s) => s.text === 'DIRECT_DEFAULT')?.immediate).toBe(true);
+
+  await input.fill('QUEUE_OVERRIDE');
+  await page.getByRole('button', { name: /Opciones de envío|Send options/i }).click();
+  await page.getByRole('menuitem', { name: /Enviar a la cola|Send to queue/i }).click();
+  const queue = page.getByRole('region', { name: /En cola|Queued/i });
+  await expect(queue.getByText('QUEUE_OVERRIDE')).toBeVisible();
+  await expect.poll(() => sent.find((s) => s.text === 'QUEUE_OVERRIDE')?.immediate).toBe(false);
+  await queue.getByRole('button', { name: /Quitar mensaje|Remove message/i }).click();
+  const stop = page.getByRole('button', { name: /^(Detener|Stop)$/ });
+  if (await stop.isVisible()) await stop.click();
 });
 
 test('long history renders the last page and expands on load earlier', async ({ page }) => {
@@ -515,6 +561,6 @@ test('side question works alongside an active turn', async ({ page }) => {
     .getByRole('button', { name: /Preguntar sin interrumpir|Ask without interrupting/i })
     .click();
   await expect(panel.getByText('Side answer: ¿Cómo va?')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Añadir a la cola|Add to queue/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Detener|Stop)$/ })).toBeVisible();
   await expect(page.locator('.prose').filter({ hasText: 'Side answer:' })).toHaveCount(1);
 });

@@ -23,7 +23,7 @@ deben seguir encendidos; la PWA no es un agente sin conexión.
 
 - Crear, listar, buscar, retomar, renombrar y cerrar sesiones; elegir workspace.
 - Markdown en streaming, herramientas/código/diffs, permisos y planes de tareas.
-- Mensajes en cola, cancelación y envío inmediato según las capacidades del agente.
+- Mensajes en cola, cancelación, envío directo/en cola configurable y send-now según las capacidades del agente.
 - Controles de modelo, razonamiento y Fast cuando el agente los ofrece; comparar precios.
 - Menciones de archivos, imágenes adjuntas y paleta de comandos del agente.
 - Temas claro/oscuro/sistema, interfaz en español e inglés (español por defecto).
