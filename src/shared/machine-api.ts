@@ -12,6 +12,14 @@ export interface MachineAgent {
   lastSeenAt: number;
 }
 
+/** Server-side policy controlling what machine clients may do. */
+export interface MachinePolicy {
+  allowCreateSessions: boolean;
+  allowSetMode: boolean;
+  /** Mode ids machine clients may select. `bypass` is excluded by default. */
+  allowedModes: string[];
+}
+
 export interface MachineSession {
   sessionId: string;
   cwd: string;
@@ -21,6 +29,8 @@ export interface MachineSession {
   loading: boolean;
   seq: number;
   error?: string;
+  currentMode?: string;
+  modes?: string[];
 }
 
 export type MachineRunStatus =

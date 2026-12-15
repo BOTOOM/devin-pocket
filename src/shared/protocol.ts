@@ -22,6 +22,7 @@ import type {
   ToolCallStatus,
   ToolKind,
 } from '@agentclientprotocol/sdk';
+import type { MachinePolicy } from './machine-api.js';
 
 export interface UpdateInfo {
   current: string;
@@ -473,6 +474,7 @@ export interface ServerSettings {
   agentCommand: string;
   /** resolved `devin acp` process model (daemon = shared multi-client sessions) */
   agentProcessModel?: AgentProcessModel;
+  machinePolicy: MachinePolicy;
   platform: { termux: boolean; proot: boolean; os: string; arch: string; node: string };
 }
 
@@ -529,6 +531,7 @@ export type ServerMessage =
   | { type: 'billing'; billing: BillingInfo }
   | { type: 'ports'; ports: LocalPort[] }
   | { type: 'workspaces'; workspaces: Workspace[] }
+  | { type: 'settings'; settings: ServerSettings }
   | { type: 'toast'; level: 'info' | 'success' | 'warn' | 'error'; text: string; key?: string }
   | { type: 'ack'; id: string; ok: true; result?: unknown }
   | { type: 'ack'; id: string; ok: false; error: string; code?: ErrorCode };
@@ -590,7 +593,8 @@ export type ClientCommand =
       response: ElicitationResponse;
     }
   | { type: 'catalog.refresh' }
-  | { type: 'ports.refresh' };
+  | { type: 'ports.refresh' }
+  | { type: 'machinePolicy.set'; policy: Partial<MachinePolicy> };
 
 /** Every client command is wrapped with a correlation id so the UI can await an ack. */
 export interface ClientEnvelope {

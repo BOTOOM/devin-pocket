@@ -43,6 +43,7 @@ import { doctorReport } from './doctor.js';
 import { browse, browsePath, cwdAllowed, homeDir, search } from './fs-search.js';
 import { type Logger, logFiles, readLogs, redact } from './log.js';
 import { MachineApi } from './machine-api.js';
+import { MachinePolicyStore } from './machine-policy.js';
 import { PocketMcpServer } from './mcp.js';
 import { isLoopback, loopbackHostAllowed, pairingUrls } from './network.js';
 import { agentStderrFile, type Config, platformInfo, stateDir, VERSION } from './paths.js';
@@ -153,6 +154,7 @@ export interface ServerDeps {
   authRequired?: boolean;
   auth?: AuthStore;
   agentAuth?: AgentAuthStore;
+  machinePolicy?: MachinePolicyStore;
   /** agent/server cwd — default folder offered to the UI */
   agentCwd?: string;
 }
@@ -170,6 +172,7 @@ export class PocketServer {
   readonly authRequired: boolean;
   private auth!: AuthStore;
   private agentAuth!: AgentAuthStore;
+  private machinePolicyStore: MachinePolicyStore;
   private machineApi?: MachineApi;
   private mcp?: PocketMcpServer;
   private deviceClients = new Map<WebSocket, string>();
@@ -178,6 +181,7 @@ export class PocketServer {
 
   constructor(private deps: ServerDeps) {
     this.authRequired = !!deps.authRequired || !isLoopback(deps.config.host);
+    this.machinePolicyStore = deps.machinePolicy ?? new MachinePolicyStore();
   }
 
   get port(): number {
@@ -207,6 +211,7 @@ export class PocketServer {
       logDir: stateDir(),
       agentCommand: c.agentCommand,
       agentProcessModel: this.deps.agent.processModel,
+      machinePolicy: this.machinePolicyStore.get(),
       platform: platformInfo(),
     };
   }
@@ -278,7 +283,11 @@ export class PocketServer {
     try {
       this.auth = this.deps.auth ?? new AuthStore();
       this.agentAuth = this.deps.agentAuth ?? new AgentAuthStore();
-      this.machineApi = new MachineApi({ sessions, agentAuth: this.agentAuth });
+      this.machineApi = new MachineApi({
+        sessions,
+        agentAuth: this.agentAuth,
+        policy: this.machinePolicyStore,
+      });
       this.mcp = new PocketMcpServer({ machineApi: this.machineApi, agentAuth: this.agentAuth });
       this.unsubscribeRevoke = this.auth.onRevoke((id) => {
         for (const [ws, device] of this.deviceClients) if (device === id) ws.terminate();
@@ -500,6 +509,12 @@ export class PocketServer {
         case 'elicitation.respond': {
           const ok = sessions.respondElicitation(cmd.requestId, cmd.response);
           this.ack(ws, env.id, ok, ok ? undefined : 'unknown requestId');
+          break;
+        }
+        case 'machinePolicy.set': {
+          const policy = this.machinePolicyStore.update(cmd.policy);
+          this.broadcast({ type: 'settings', settings: this.settings() });
+          this.ack(ws, env.id, true, policy);
           break;
         }
         case 'catalog.refresh': {

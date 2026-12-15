@@ -431,9 +431,10 @@ Core endpoints:
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /api/v1/sessions` | list known/open sessions |
-| `POST /api/v1/sessions` | create a session with `{"cwd":"..."}` |
+| `POST /api/v1/sessions` | create a session with `{"cwd":"...","mode":"smart"}` (`mode` optional) |
 | `GET /api/v1/sessions/:id` | read session status |
 | `POST /api/v1/sessions/:id/open` | attach/load with `{"cwd":"..."}` |
+| `POST /api/v1/sessions/:id/mode` | change mode with `{"mode":"smart"}` |
 | `GET /api/v1/sessions/:id/events?afterSeq=N` | incremental open-session events (up to 200) |
 | `GET /api/v1/sessions/:id/transcript` | machine-friendly transcript summary |
 | `POST /api/v1/sessions/:id/prompts` | start a text prompt asynchronously |
@@ -472,6 +473,12 @@ machine-friendly projection of user/assistant text, thoughts, tool status,
 command output, locations and diffs. Both endpoints require the session to be
 open in Pocket.
 
+Machine session responses include `currentMode` and the offered `modes`. Mode control is
+limited by the server-side API & MCP policy in Settings. By default agents may create
+sessions but may not change modes; enabling mode changes allows only the mode ids selected
+there (`smart` initially, never `bypass` unless explicitly enabled). If creation with a
+mode fails, Pocket removes the newly created empty session instead of leaving it in the wrong mode.
+
 The machine API is credential-protected even on loopback, but it is still not a
 public-internet API by itself. Expose it only through your HTTPS/access-controlled
 tunnel. Approval requests are intentionally not auto-approved: when a run enters
@@ -489,8 +496,9 @@ Available tools:
 | Tool | Purpose |
 | --- | --- |
 | `pocket_list_sessions` | list sessions and state |
-| `pocket_create_session` | create/open a session in a cwd |
+| `pocket_create_session` | create/open a session in a cwd, optionally with a mode |
 | `pocket_open_session` | open/load an existing session |
+| `pocket_set_mode` | change a session mode when allowed by policy |
 | `pocket_send_message` | start an asynchronous text prompt |
 | `pocket_wait_run` | wait up to 120s for a run state |
 | `pocket_get_events` | read incremental events by sequence |

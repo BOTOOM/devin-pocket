@@ -420,9 +420,10 @@ Endpoints principales:
 | Endpoint | Comportamiento |
 | --- | --- |
 | `GET /api/v1/sessions` | lista sesiones conocidas/abiertas |
-| `POST /api/v1/sessions` | crea sesión con `{"cwd":"..."}` |
+| `POST /api/v1/sessions` | crea sesión con `{"cwd":"...","mode":"smart"}` (`mode` opcional) |
 | `GET /api/v1/sessions/:id` | lee estado de sesión |
 | `POST /api/v1/sessions/:id/open` | adjunta/carga con `{"cwd":"..."}` |
+| `POST /api/v1/sessions/:id/mode` | cambia el modo con `{"mode":"smart"}` |
 | `GET /api/v1/sessions/:id/events?afterSeq=N` | eventos incrementales de una sesión abierta (hasta 200) |
 | `GET /api/v1/sessions/:id/transcript` | transcript resumido apto para máquinas |
 | `POST /api/v1/sessions/:id/prompts` | inicia un prompt de texto asíncrono |
@@ -462,6 +463,13 @@ para máquinas del texto de usuario/asistente, pensamientos, estado de herramien
 salida de comandos, ubicaciones y diffs. Ambos endpoints requieren que la sesión esté
 abierta en Pocket.
 
+Las respuestas de sesiones de máquina incluyen `currentMode` y los `modes` ofrecidos. El
+control de modos está limitado por la política de API y MCP en Configuración. Por defecto
+los agentes pueden crear sesiones, pero no cambiar modos; al habilitar el cambio solo se
+permiten los ids seleccionados allí (`smart` inicialmente, nunca `bypass` salvo que lo
+habilites explícitamente). Si la creación con un modo falla, Pocket elimina la sesión vacía
+recién creada en vez de dejarla en un modo incorrecto.
+
 La API de máquina exige credencial incluso en loopback, pero sigue sin ser una API para
 exponer directamente a internet. Publícala únicamente mediante tu túnel HTTPS con
 control de acceso. Las solicitudes de permiso no se autoaprueban: cuando un run entra en
@@ -479,8 +487,9 @@ Herramientas disponibles:
 | Herramienta | Propósito |
 | --- | --- |
 | `pocket_list_sessions` | listar sesiones y estado |
-| `pocket_create_session` | crear/abrir una sesión en un cwd |
+| `pocket_create_session` | crear/abrir una sesión en un cwd, opcionalmente con modo |
 | `pocket_open_session` | abrir/cargar una sesión existente |
+| `pocket_set_mode` | cambiar el modo de una sesión cuando la política lo permite |
 | `pocket_send_message` | iniciar un prompt de texto asíncrono |
 | `pocket_wait_run` | esperar hasta 120s por el estado de un run |
 | `pocket_get_events` | leer eventos incrementales por secuencia |

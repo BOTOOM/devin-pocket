@@ -211,6 +211,9 @@ function handle(msg: ServerMessage) {
     case 'workspaces':
       set({ workspaces: msg.workspaces });
       break;
+    case 'settings':
+      set({ settings: msg.settings });
+      break;
     case 'toast': {
       import('sonner').then(({ toast }) => {
         const fn =
