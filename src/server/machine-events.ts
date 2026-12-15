@@ -1,9 +1,12 @@
 import type { SessionEvent } from '../shared/protocol.js';
 
 const MAX_EVENT_STRING = 20_000;
+const TRUNCATED_SUFFIX = /… \[truncated \d+ chars\]$/;
 
 export function truncateMachineString(value: string): string {
   if (value.length <= MAX_EVENT_STRING) return value;
+  const suffix = value.match(TRUNCATED_SUFFIX)?.[0];
+  if (suffix && value.length - suffix.length === MAX_EVENT_STRING) return value;
   return `${value.slice(0, MAX_EVENT_STRING)}… [truncated ${value.length - MAX_EVENT_STRING} chars]`;
 }
 
