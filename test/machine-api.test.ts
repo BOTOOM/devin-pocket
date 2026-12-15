@@ -298,6 +298,57 @@ it('enforces the machine policy for session creation and initial modes', async (
   });
 });
 
+it('blocks prompts while an initial mode is still being applied', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+
+  let releaseMode!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseMode = resolve;
+  });
+  const originalSetMode = agent.setMode.bind(agent);
+  const setMode = vi
+    .spyOn(agent, 'setMode')
+    .mockImplementation(async (sessionId: string, modeId: string) => {
+      await gate;
+      return originalSetMode(sessionId, modeId);
+    });
+
+  try {
+    const createResponse = api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    for (let i = 0; i < 100 && setMode.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(setMode).toHaveBeenCalled();
+    const sessionId = setMode.mock.calls[0]?.[0];
+    expect(sessionId).toBeTruthy();
+    if (!sessionId) throw new Error('missing created session id');
+
+    const earlyPrompt = await api(`/api/v1/sessions/${sessionId}/prompts`, {
+      method: 'POST',
+      token: created.token,
+      body: { text: 'too soon' },
+    });
+    expect(earlyPrompt.status).toBe(409);
+    expect(await earlyPrompt.json()).toMatchObject({ error: { code: 'session_loading' } });
+    await expect(
+      sessionManager.prompt(sessionId, [{ type: 'text', text: 'too soon' }]),
+    ).rejects.toThrow('initial session mode is being applied');
+
+    releaseMode();
+    const response = await createResponse;
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ session: { currentMode: 'plan' } });
+  } finally {
+    releaseMode();
+    setMode.mockRestore();
+  }
+});
+
 it('rejects initial modes when the agent cannot clean up a failed create', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write']);
   updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });

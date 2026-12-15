@@ -411,10 +411,7 @@ export class MachineApi {
     return state;
   }
 
-  private async applyMode(sessionId: string, mode: string): Promise<MachineSession> {
-    this.requireRootSession(sessionId);
-    this.requireModePolicy(mode);
-    const state = this.openState(sessionId);
+  private requireOfferedMode(state: SessionState, mode: string): void {
     if (!state.modes.some((available) => available.id === mode)) {
       throw new MachineApiError(
         409,
@@ -422,6 +419,13 @@ export class MachineApi {
         `session does not offer mode: ${mode}`,
       );
     }
+  }
+
+  private async applyMode(sessionId: string, mode: string): Promise<MachineSession> {
+    this.requireRootSession(sessionId);
+    this.requireModePolicy(mode);
+    const state = this.openState(sessionId);
+    this.requireOfferedMode(state, mode);
     if (state.currentMode !== mode) await this.deps.sessions.setMode(sessionId, mode);
     return publicSession(this.openState(sessionId));
   }
@@ -444,25 +448,30 @@ export class MachineApi {
         );
       }
     }
-    const created = await this.deps.sessions.create(cwd);
-    if (!mode) return publicSession(created);
+    if (!mode) return publicSession(await this.deps.sessions.create(cwd));
+    let createdId: string | undefined;
     try {
-      return await this.applyMode(created.sessionId, mode);
+      const created = await this.deps.sessions.createWithMode(cwd, mode, (state) => {
+        createdId = state.sessionId;
+        this.requireOfferedMode(state, mode);
+      });
+      return publicSession(created);
     } catch (error) {
+      if (!createdId) throw error;
       let cleanupFailed = false;
       try {
-        await this.deps.sessions.delete(created.sessionId);
+        await this.deps.sessions.delete(createdId);
       } catch {
         cleanupFailed = true;
         try {
-          this.deps.sessions.close(created.sessionId);
+          this.deps.sessions.close(createdId);
         } catch {}
       }
       if (cleanupFailed) {
         throw new MachineApiError(
           500,
           'machine_mode_cleanup_failed',
-          `${(error as Error).message}; created session ${created.sessionId} could not be removed`,
+          `${(error as Error).message}; created session ${createdId} could not be removed`,
         );
       }
       throw error;
