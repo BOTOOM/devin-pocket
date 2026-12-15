@@ -1101,6 +1101,24 @@ const agent: Agent = {
       await update({ sessionUpdate: 'agent_message_chunk', content: text(`Completed ${ptext}`) });
       return { stopReason: 'end_turn' };
     }
+    if (ptext === 'MACHINE_MEDIA_EVENT') {
+      await update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-media#1',
+        title: 'Probe machine media event',
+        kind: 'other',
+        status: 'completed',
+        content: [
+          {
+            type: 'content',
+            content: { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+          },
+        ],
+        rawInput: { data: 'plain input data', blob: 'plain input blob' },
+        rawOutput: { data: 'plain output data' },
+      } as never);
+      return { stopReason: 'end_turn' };
+    }
     if (ptext === 'ELICIT_FORM') {
       // session-scoped form elicitation — exercises elicitation/create end to end
       const res = await conn

@@ -329,3 +329,45 @@ it('opens an existing agent session through the machine API', async () => {
   expect(invalid.status).toBe(400);
   expect(await invalid.json()).toMatchObject({ error: { code: 'invalid_cwd' } });
 });
+
+it('redacts binary event payloads without dropping textual data fields', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  const token = created.token;
+  const sessionResponse = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  const { session } = (await sessionResponse.json()) as { session: { sessionId: string } };
+
+  const prompt = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: { text: 'MACHINE_MEDIA_EVENT' },
+  });
+  const { run } = (await prompt.json()) as { run: MachineRun };
+  expect((await waitRun(token, run.id)).status).toBe('done');
+
+  const events = (await (
+    await api(`/api/v1/sessions/${session.sessionId}/events?afterSeq=0`, { token })
+  ).json()) as MachineEventsResponse;
+  const toolEvent = events.events.find(
+    (entry) => entry.event.type === 'toolCall' && entry.event.toolCallId === 'tc-media#1',
+  )?.event;
+  expect(toolEvent?.type).toBe('toolCall');
+  if (toolEvent?.type !== 'toolCall') throw new Error('missing media tool event');
+
+  const wrapper = toolEvent.content?.[0] as
+    | { content?: { data?: string; _meta?: Record<string, unknown> } }
+    | undefined;
+  expect(wrapper?.content?.data).toBe('');
+  expect(wrapper?.content?._meta).toMatchObject({
+    'devin-pocket/redactedPayload': true,
+    'devin-pocket/redactedPayloadLength': 8,
+  });
+  expect(toolEvent.rawInput).toMatchObject({
+    data: 'plain input data',
+    blob: 'plain input blob',
+  });
+  expect(toolEvent.rawOutput).toMatchObject({ data: 'plain output data' });
+});
