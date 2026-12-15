@@ -2,9 +2,9 @@ import type http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import * as z from 'zod/v4';
-import type { MachineAgent } from '../shared/machine-api.js';
+import type { MachineAgent, MachineApiScope } from '../shared/machine-api.js';
 import type { AgentAuthStore } from './agent-auth.js';
-import type { MachineApi } from './machine-api.js';
+import { type MachineApi, MachineApiError } from './machine-api.js';
 import { VERSION } from './paths.js';
 
 const MAX_WAIT_MS = 120_000;
@@ -27,13 +27,18 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export class PocketMcpServer {
   constructor(private deps: { machineApi: MachineApi; agentAuth: AgentAuthStore }) {}
 
-  private authenticate(req: http.IncomingMessage): MachineAgent | undefined {
-    const token = req.headers.authorization?.match(/^Bearer (dpa_[\w-]{43})$/)?.[1];
-    return this.deps.agentAuth.authenticate(token);
+  private token(req: http.IncomingMessage): string | undefined {
+    return req.headers.authorization?.match(/^Bearer (dpa_[\w-]{43})$/)?.[1];
   }
 
-  private serverFor(agent: MachineAgent): McpServer {
+  private serverFor(token: string): McpServer {
     const api = this.deps.machineApi;
+    const scoped = (scope: MachineApiScope): MachineAgent => {
+      const current = this.deps.agentAuth.authenticate(token, false);
+      if (!current) throw new MachineApiError(401, 'unauthorized', 'machine token was revoked');
+      api.requireScope(current, scope);
+      return current;
+    };
     const server = new McpServer(
       { name: 'devin-pocket', version: VERSION },
       {
@@ -50,7 +55,7 @@ export class PocketMcpServer {
         annotations: { readOnlyHint: true },
       },
       async () => {
-        api.requireScope(agent, 'sessions:read');
+        scoped('sessions:read');
         return result({ sessions: await api.listSessions() });
       },
     );
@@ -62,7 +67,7 @@ export class PocketMcpServer {
         inputSchema: { cwd: z.string().min(1).max(4096).describe('Absolute workspace path') },
       },
       async ({ cwd }) => {
-        api.requireScope(agent, 'sessions:write');
+        scoped('sessions:write');
         return result({ session: await api.createSession(cwd) });
       },
     );
@@ -77,7 +82,7 @@ export class PocketMcpServer {
         },
       },
       async ({ sessionId, cwd }) => {
-        api.requireScope(agent, 'sessions:write');
+        scoped('sessions:write');
         return result({ session: await api.openSession(sessionId, cwd) });
       },
     );
@@ -94,8 +99,8 @@ export class PocketMcpServer {
         },
       },
       async ({ sessionId, text, clientRequestId }) => {
-        api.requireScope(agent, 'prompts:write');
-        const started = api.startPrompt(agent, sessionId, {
+        const current = scoped('prompts:write');
+        const started = api.startPrompt(current, sessionId, {
           text,
           ...(clientRequestId ? { clientRequestId } : {}),
         });
@@ -115,7 +120,7 @@ export class PocketMcpServer {
         annotations: { readOnlyHint: true },
       },
       async ({ runId, timeoutMs }) => {
-        api.requireScope(agent, 'sessions:read');
+        scoped('sessions:read');
         const deadline = Date.now() + (timeoutMs ?? 30_000);
         let run = api.getRun(runId);
         while (
@@ -144,7 +149,7 @@ export class PocketMcpServer {
         annotations: { readOnlyHint: true },
       },
       async ({ sessionId, afterSeq, limit }) => {
-        api.requireScope(agent, 'sessions:read');
+        scoped('sessions:read');
         return result(api.events(sessionId, afterSeq ?? 0, limit ?? 100));
       },
     );
@@ -158,7 +163,7 @@ export class PocketMcpServer {
         annotations: { readOnlyHint: true },
       },
       async ({ sessionId }) => {
-        api.requireScope(agent, 'sessions:read');
+        scoped('sessions:read');
         return result(api.transcript(sessionId));
       },
     );
@@ -170,7 +175,7 @@ export class PocketMcpServer {
         inputSchema: { sessionId: z.string().min(1) },
       },
       async ({ sessionId }) => {
-        api.requireScope(agent, 'sessions:write');
+        scoped('sessions:write');
         const run = await api.cancelSession(sessionId);
         return result({ ok: true, ...(run ? { run } : {}) });
       },
@@ -184,19 +189,20 @@ export class PocketMcpServer {
       jsonError(res, 405, 'Method not allowed; use POST for this stateless MCP endpoint');
       return;
     }
+    const token = this.token(req);
     let agent: MachineAgent | undefined;
     try {
-      agent = this.authenticate(req);
+      agent = token ? this.deps.agentAuth.authenticate(token) : undefined;
     } catch (error) {
       jsonError(res, 500, (error as Error).message);
       return;
     }
-    if (!agent) {
+    if (!token || !agent) {
       jsonError(res, 401, 'valid machine bearer token required');
       return;
     }
 
-    const server = this.serverFor(agent);
+    const server = this.serverFor(token);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

@@ -288,6 +288,29 @@ it('exposes the same machine operations through the MCP endpoint', async () => {
   await client.close();
 });
 
+it('rejects MCP tool calls after the machine token is revoked', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  const client = new Client({ name: 'machine-api-test', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${created.token}` } },
+  });
+  await client.connect(transport);
+
+  const before = await client.callTool({ name: 'pocket_list_sessions', arguments: {} });
+  expect(before.isError).not.toBe(true);
+  const revoked = await api(`/api/auth/agents/${created.agent.id}`, {
+    method: 'DELETE',
+    admin: true,
+    body: {},
+  });
+  expect(revoked.status).toBe(200);
+
+  await expect(client.callTool({ name: 'pocket_list_sessions', arguments: {} })).rejects.toThrow(
+    'valid machine bearer token required',
+  );
+  await client.close();
+});
+
 it('rejects a second machine prompt while the session is busy and accepts cancellation', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
   const token = created.token;
