@@ -182,7 +182,13 @@ export class PocketMcpServer {
       jsonError(res, 405, 'Method not allowed; use POST for this stateless MCP endpoint');
       return;
     }
-    const agent = this.authenticate(req);
+    let agent: MachineAgent | undefined;
+    try {
+      agent = this.authenticate(req);
+    } catch (error) {
+      jsonError(res, 500, (error as Error).message);
+      return;
+    }
     if (!agent) {
       jsonError(res, 401, 'valid machine bearer token required');
       return;
