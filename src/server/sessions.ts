@@ -360,7 +360,7 @@ export class SessionManager {
   }
 
   /** session/list globally, then per configured workspace (+ cwd when different). */
-  async list(cwd?: string, query?: string): Promise<SessionSummary[]> {
+  async list(cwd?: string, query?: string, broadcast = true): Promise<SessionSummary[]> {
     const cwds = new Set<string>();
     for (const w of this.workspaces) cwds.add(w.path);
     if (cwd) cwds.add(cwd);
@@ -435,7 +435,7 @@ export class SessionManager {
         ? out.filter((s) => (s.title ?? s.sessionId).toLowerCase().includes(qLower))
         : out;
     if (!qLower) this.lastList = out;
-    this.emit({ type: 'sessions.list', sessions: filtered });
+    if (broadcast) this.emit({ type: 'sessions.list', sessions: filtered });
     return filtered;
   }
 
