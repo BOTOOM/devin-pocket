@@ -1,3 +1,16 @@
+## [0.21.0](https://github.com/BOTOOM/devin-pocket/compare/v0.20.0...v0.21.0) (2026-12-15)
+
+### Features
+
+* expose machine operations over MCP ([72f1346](https://github.com/BOTOOM/devin-pocket/commit/72f134614ed6eddd28010994b1694ffd564deb0a))
+
+### Bug Fixes
+
+* acotar esperas cortas de runs MCP ([fabf86e](https://github.com/BOTOOM/devin-pocket/commit/fabf86ec2d1c3e9115b309c4159620d350fcc358))
+* contain MCP authentication failures ([91f967c](https://github.com/BOTOOM/devin-pocket/commit/91f967cfb89d8c6352332f81387898b063d2c32b))
+* keep MCP waiting for human input runs ([b58fa71](https://github.com/BOTOOM/devin-pocket/commit/b58fa714660e3b3433f1c8f4a25a768eb315b22d))
+* revalidar credenciales en herramientas MCP ([5068226](https://github.com/BOTOOM/devin-pocket/commit/5068226f8fca8681b0c249cfd79f043c145a8f82))
+
 ## [0.20.0](https://github.com/BOTOOM/devin-pocket/compare/v0.19.0...v0.20.0) (2026-12-15)
 
 ### Features
