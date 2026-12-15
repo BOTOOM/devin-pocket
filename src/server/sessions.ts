@@ -598,6 +598,7 @@ export class SessionManager {
       if (!warm) {
         if (!opened) {
           this.sessions.delete(sessionId);
+          this.eventLog.delete(sessionId);
           this.emit({ type: 'session.closed', sessionId });
         } else {
           this.emitEvent(sessionId, { type: 'loading', loading: false });
