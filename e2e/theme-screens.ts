@@ -71,7 +71,7 @@ for (const theme of ['dark', 'light'] as const) {
     await edit.click();
     await expect(page.getByText('const a = 2;')).toBeVisible();
     await shot('diff');
-    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible({
+    await expect(page.getByRole('button', { name: 'Send to queue', exact: true })).toBeVisible({
       timeout: 20_000,
     });
     await page.locator('textarea').fill('MARKDOWN_FIXTURE');

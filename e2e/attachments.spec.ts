@@ -16,7 +16,7 @@ test('does not offer text copy for an image-only message', async ({ page }) => {
   await page.goto('/#/');
   await startSession(page);
   await page.locator('input[type=file]').setInputFiles(image('image-only.svg'));
-  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  await page.getByRole('button', { name: /Enviar a la cola|Send to queue/i }).click();
   const message = page.getByTestId('user-message');
   await expect(message.locator('img')).toBeVisible();
   await expect(message.locator('button[aria-label="Copiar mensaje"]')).toHaveCount(0);
@@ -43,7 +43,7 @@ test('blocks sending draft text until the selected image is ready', async ({ pag
   await page.goto('/#/');
   await startSession(page);
   const input = page.locator('textarea');
-  const send = page.getByRole('button', { name: 'Enviar', exact: true });
+  const send = page.getByRole('button', { name: /Enviar a la cola|Send to queue/i });
   await input.fill('Describe esta imagen');
   await page.locator('input[type=file]').setInputFiles(image('pending.svg'));
   await expect(send).toBeDisabled();
