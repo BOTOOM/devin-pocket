@@ -107,7 +107,7 @@ export class PocketMcpServer {
       'pocket_wait_run',
       {
         description:
-          'Wait up to timeoutMs (maximum 120000) for a run to leave running/awaitingPermission. Returns the latest run state even on timeout.',
+          'Wait up to timeoutMs (maximum 120000) for a run to leave running/awaitingPermission/awaitingInput. Returns the latest run state even on timeout.',
         inputSchema: {
           runId: z.string().min(1),
           timeoutMs: z.number().int().min(0).max(MAX_WAIT_MS).optional(),
@@ -119,7 +119,9 @@ export class PocketMcpServer {
         const deadline = Date.now() + (timeoutMs ?? 30_000);
         let run = api.getRun(runId);
         while (
-          (run.status === 'running' || run.status === 'awaitingPermission') &&
+          (run.status === 'running' ||
+            run.status === 'awaitingPermission' ||
+            run.status === 'awaitingInput') &&
           Date.now() < deadline
         ) {
           await sleep(500);
