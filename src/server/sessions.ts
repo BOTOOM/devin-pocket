@@ -732,17 +732,21 @@ export class SessionManager {
     return item.id;
   }
 
-  /** Enqueue and immediately promote the item when it remains queued. */
+  /** Queue-jump a direct prompt without starting older queued prompts first. */
   async enqueueNow(sessionId: string, blocks: CB[]): Promise<string> {
-    const id = this.enqueue(sessionId, blocks);
     const s = this.sessions.get(sessionId);
+    if (!s || s.loading || this.stepMutations.has(sessionId))
+      throw new Error('session is not open');
+    if (blocks.length === 0) throw new Error('empty prompt');
+    const item: QueuedPrompt = { id: crypto.randomUUID(), blocks };
+    this.emitEvent(sessionId, { type: 'queueChanged', queue: [item, ...s.queue] });
     try {
-      if (s?.queue.some((p) => p.id === id)) await this.sendNow(sessionId, id);
+      await this.sendNow(sessionId, item.id);
     } catch (error) {
-      this.removeQueued(sessionId, id);
+      this.removeQueued(sessionId, item.id);
       throw error;
     }
-    return id;
+    return item.id;
   }
 
   removeQueued(sessionId: string, id: string): boolean {
