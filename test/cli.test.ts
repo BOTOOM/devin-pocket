@@ -61,6 +61,26 @@ describe('serializeArgs', () => {
   it('requires a revoke target', () => {
     expect(() => parseArgs(['devices', 'revoke'])).toThrow('revoke requires');
   });
+  it('roundtrips machine agent management options', () => {
+    const created = parseArgs([
+      'agents',
+      'create',
+      '--name',
+      'remote ai',
+      '--scopes',
+      'sessions:read,prompts:write',
+    ]);
+    expect(created).toMatchObject({
+      cmd: 'agents',
+      agentAction: 'create',
+      agentName: 'remote ai',
+      agentScopes: 'sessions:read,prompts:write',
+    });
+    expect(parseArgs(serializeArgs(created))).toEqual(created);
+    const revoked = parseArgs(['agents', 'revoke', 'agent-id']);
+    expect(revoked).toMatchObject({ agentAction: 'revoke', agentId: 'agent-id' });
+    expect(parseArgs(serializeArgs(revoked))).toEqual(revoked);
+  });
   it('roundtrips update options without treating the target as --version output', () => {
     const args = parseArgs(['update', '--check', '--version', '1.2.3', '--yes']);
     expect(args).toMatchObject({ cmd: 'update', check: true, version: '1.2.3', yes: true });

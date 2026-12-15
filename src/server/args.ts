@@ -16,6 +16,10 @@ export interface Args {
   yes?: boolean;
   qr?: 'ascii';
   revoke?: string;
+  agentAction?: 'create' | 'list' | 'revoke';
+  agentName?: string;
+  agentScopes?: string;
+  agentId?: string;
 }
 
 export function parseArgs(argv: string[]): Args {
@@ -43,6 +47,16 @@ export function parseArgs(argv: string[]): Args {
         throw new Error('revocar requiere un id o all / revoke requires an id or all');
       continue;
     }
+    if (a.cmd === 'agents' && t && !t.startsWith('-')) {
+      if (!a.agentAction && (t === 'create' || t === 'list' || t === 'revoke')) {
+        a.agentAction = t;
+        continue;
+      }
+      if (a.agentAction === 'revoke' && !a.agentId) {
+        a.agentId = t;
+        continue;
+      }
+    }
     switch (t) {
       case '--port':
         a.port = Number(rest[++i]);
@@ -55,6 +69,12 @@ export function parseArgs(argv: string[]): Args {
         break;
       case '--host':
         a.host = rest[++i];
+        break;
+      case '--name':
+        a.agentName = rest[++i];
+        break;
+      case '--scopes':
+        a.agentScopes = rest[++i];
         break;
       case '--cwd':
         a.cwd = rest[++i];
@@ -110,10 +130,14 @@ export function parseArgs(argv: string[]): Args {
  * supervised-child command lines so `restart` (or any cmd) always yields `start`.
  */
 export function serializeArgs(a: Args): string[] {
-  if (a.cmd === 'pair' || a.cmd === 'devices' || a.cmd === 'open') {
+  if (a.cmd === 'pair' || a.cmd === 'devices' || a.cmd === 'open' || a.cmd === 'agents') {
     return [
       a.cmd,
+      ...(a.agentAction ? [a.agentAction] : []),
+      ...(a.agentId ? [a.agentId] : []),
       ...(a.revoke ? ['revoke', a.revoke] : []),
+      ...(a.agentName ? ['--name', a.agentName] : []),
+      ...(a.agentScopes ? ['--scopes', a.agentScopes] : []),
       ...(a.port !== undefined ? ['--port', String(a.port)] : []),
       ...(a.host ? ['--host', a.host] : []),
       ...(a.qr ? ['--qr=ascii'] : []),

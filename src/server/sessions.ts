@@ -163,6 +163,10 @@ export class SessionManager {
     });
   }
 
+  validateWorkspaceCwd(cwd: string): string {
+    return validateCwd(cwd, this.workspaces);
+  }
+
   private cancelPendingRequests(matches: (sessionId: string) => boolean): void {
     for (const [id, p] of this.permissions) {
       if (matches(p.sessionId)) this.respondPermission(id, { kind: 'cancelled' });
@@ -356,7 +360,7 @@ export class SessionManager {
   }
 
   /** session/list globally, then per configured workspace (+ cwd when different). */
-  async list(cwd?: string, query?: string): Promise<SessionSummary[]> {
+  async list(cwd?: string, query?: string, broadcast = true): Promise<SessionSummary[]> {
     const cwds = new Set<string>();
     for (const w of this.workspaces) cwds.add(w.path);
     if (cwd) cwds.add(cwd);
@@ -424,14 +428,14 @@ export class SessionManager {
         });
       }
     }
-    // newest first
+    // newest first; agent-side searches must not replace the unfiltered inventory cache
+    out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
     const filtered =
       qLower && !agentSearch
         ? out.filter((s) => (s.title ?? s.sessionId).toLowerCase().includes(qLower))
         : out;
-    filtered.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-    this.lastList = filtered;
-    this.emit({ type: 'sessions.list', sessions: filtered });
+    if (!qLower) this.lastList = out;
+    if (broadcast) this.emit({ type: 'sessions.list', sessions: filtered });
     return filtered;
   }
 
@@ -506,6 +510,7 @@ export class SessionManager {
     };
     this.loadStats.set(sessionId, stat);
     const t0 = performance.now();
+    let opened = false;
     try {
       if (resume) this.restoreSubagentRoutes(state, stat.addedSubagents);
       const res = await (resume
@@ -514,6 +519,7 @@ export class SessionManager {
       ).catch((e) => {
         throw translateLockError(e, sessionId);
       });
+      opened = true;
       const current = this.sessions.get(sessionId);
       if (!current) throw new Error('session closed during attach');
       let attached = current;
@@ -566,9 +572,14 @@ export class SessionManager {
         );
       }
       if (!warm) {
-        this.emitEvent(sessionId, { type: 'loading', loading: false });
-        const current = this.sessions.get(sessionId);
-        if (current) this.emit({ type: 'session.snapshot', state: current });
+        if (!opened) {
+          this.sessions.delete(sessionId);
+          this.emit({ type: 'session.closed', sessionId });
+        } else {
+          this.emitEvent(sessionId, { type: 'loading', loading: false });
+          const current = this.sessions.get(sessionId);
+          if (current) this.emit({ type: 'session.snapshot', state: current });
+        }
       }
     }
     const attached = this.sessions.get(sessionId)!;
@@ -849,12 +860,7 @@ export class SessionManager {
 
   async cancel(sessionId: string): Promise<void> {
     await this.agent.cancel(sessionId);
-    for (const [id, p] of this.permissions) {
-      if (p.sessionId !== sessionId) continue;
-      this.permissions.delete(id);
-      p.resolve({ outcome: { outcome: 'cancelled' } });
-      this.emitEvent(sessionId, { type: 'permissionResolved', requestId: id });
-    }
+    this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
   }
 
   private stepSession(sessionId: string): SessionState {

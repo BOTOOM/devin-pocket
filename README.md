@@ -200,6 +200,7 @@ remain running.
 | `doctor` | Check runtime, CLI/auth/ACP, paths, ports and permissions. |
 | `models` | Refresh and print model/pricing diagnostics. |
 | `open` | Open `http://127.0.0.1:PORT`, even with a custom host. |
+| `agents` | Create, list and revoke scoped machine-API credentials. |
 | `version` | Print installed package version. |
 | `help` | Show usage. |
 
@@ -402,6 +403,66 @@ internet; use an HTTPS, access-controlled tunnel/proxy. Plain LAN HTTP can expos
 pairing codes/cookies to observers and may lose secure-context/PWA features.
 Forwarded HTTPS is trusted only from a loopback socket. Review permissions and
 reports/logs before sharing: they can contain paths and project information.
+
+## Machine API for other agents
+
+Pocket can act as a small gateway for another program or AI agent:
+
+`remote agent → HTTPS tunnel → Pocket /api/v1 → ACP → Devin`
+
+Machine clients do not use browser pairing cookies or a Devin API key. Create a
+separate scoped credential on the host while Pocket is running:
+
+```sh
+devin-pocket agents create \
+  --name my-remote-agent \
+  --scopes sessions:read,sessions:write,prompts:write
+devin-pocket agents list
+devin-pocket agents revoke <id>
+```
+
+The plaintext `dpa_...` token is printed only once; only its SHA-256 hash is stored.
+Scopes are `sessions:read` (list/read sessions and runs), `sessions:write`
+(create/open/cancel) and `prompts:write` (send prompts). Use
+`Authorization: Bearer dpa_...` on every `/api/v1` request.
+
+Core endpoints:
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/v1/sessions` | list known/open sessions |
+| `POST /api/v1/sessions` | create a session with `{"cwd":"..."}` |
+| `GET /api/v1/sessions/:id` | read session status |
+| `POST /api/v1/sessions/:id/open` | attach/load with `{"cwd":"..."}` |
+| `POST /api/v1/sessions/:id/prompts` | start a text prompt asynchronously |
+| `GET /api/v1/runs/:runId` | poll run status |
+| `POST /api/v1/sessions/:id/cancel` | cancel the active turn |
+
+Example:
+
+```sh
+curl -X POST "$POCKET/api/v1/sessions" \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"cwd":"/home/me/project"}'
+
+curl -X POST "$POCKET/api/v1/sessions/$SESSION/prompts" \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"text":"Summarize this repository","clientRequestId":"run-42"}'
+
+curl "$POCKET/api/v1/runs/$RUN" -H "Authorization: Bearer $TOKEN"
+```
+
+Prompt submission returns `202` and a run id because a Devin turn may take minutes.
+`clientRequestId` is an in-memory idempotency key: retrying the same value returns
+the original run instead of duplicating the prompt. Run states are `running`,
+`awaitingPermission`, `awaitingInput`, `done`, `cancelled` or `error`. Runs are not persisted across
+a Pocket restart. A busy session rejects a second machine prompt with
+`409 session_busy`; wait for the active run or cancel it.
+
+The machine API is credential-protected even on loopback, but it is still not a
+public-internet API by itself. Expose it only through your HTTPS/access-controlled
+tunnel. Approval requests are intentionally not auto-approved: when a run enters
+`awaitingPermission`, approve or reject it from the normal Pocket UI.
 
 ## Troubleshooting and FAQ
 

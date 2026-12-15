@@ -1218,6 +1218,17 @@ describe('devin-pocket server', () => {
     expect(locked?.lockHolderPid).toBe(4242);
   });
 
+  it('can refresh the session inventory without broadcasting over the UI filter', async () => {
+    let broadcasts = 0;
+    const off = h.sessions.onEvent((message) => {
+      if (message.type === 'sessions.list') broadcasts++;
+    });
+    await h.sessions.list(undefined, undefined, false);
+    off();
+    expect(broadcasts).toBe(0);
+    expect(h.sessions.summaries().some((s) => s.sessionId === 'fake-session-newest')).toBe(true);
+  });
+
   it('syncs the session list on ready and after create/delete', async () => {
     // auto-list ran when the agent became ready during boot()
     await poll(() => h.sessions.summaries().some((s) => s.sessionId === 'fake-session-newest'));

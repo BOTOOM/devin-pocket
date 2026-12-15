@@ -13,6 +13,7 @@ import {
   MAX_WS_PAYLOAD_BYTES,
 } from '../shared/attachments.js';
 import { estimateCost } from '../shared/cost.js';
+import { MACHINE_API_SCOPES } from '../shared/machine-api.js';
 import type {
   AuthStatus,
   BillingInfo,
@@ -28,6 +29,7 @@ import type {
 import { PROTOCOL_VERSION } from '../shared/protocol.js';
 import type { AgentProcess } from './acp/agent.js';
 import { readBillingCache } from './acp/user-status.js';
+import { AgentAuthStore } from './agent-auth.js';
 import {
   AuthError,
   AuthStore,
@@ -40,6 +42,7 @@ import { DictationModels } from './dictation-model.js';
 import { doctorReport } from './doctor.js';
 import { browse, browsePath, cwdAllowed, homeDir, search } from './fs-search.js';
 import { type Logger, logFiles, readLogs, redact } from './log.js';
+import { MachineApi } from './machine-api.js';
 import { isLoopback, loopbackHostAllowed, pairingUrls } from './network.js';
 import { agentStderrFile, type Config, platformInfo, stateDir, VERSION } from './paths.js';
 import { listPorts } from './ports.js';
@@ -148,6 +151,7 @@ export interface ServerDeps {
   /** Force pairing even when a tunnel listens on loopback. */
   authRequired?: boolean;
   auth?: AuthStore;
+  agentAuth?: AgentAuthStore;
   /** agent/server cwd — default folder offered to the UI */
   agentCwd?: string;
 }
@@ -164,6 +168,8 @@ export class PocketServer {
   private lastBillingCache?: BillingInfo | null;
   readonly authRequired: boolean;
   private auth!: AuthStore;
+  private agentAuth!: AgentAuthStore;
+  private machineApi?: MachineApi;
   private deviceClients = new Map<WebSocket, string>();
   private verifiedDevices = new WeakMap<http.IncomingMessage, { id: string; token: string }>();
   private unsubscribeRevoke?: () => void;
@@ -269,6 +275,8 @@ export class PocketServer {
     });
     try {
       this.auth = this.deps.auth ?? new AuthStore();
+      this.agentAuth = this.deps.agentAuth ?? new AgentAuthStore();
+      this.machineApi = new MachineApi({ sessions, agentAuth: this.agentAuth });
       this.unsubscribeRevoke = this.auth.onRevoke((id) => {
         for (const [ws, device] of this.deviceClients) if (device === id) ws.terminate();
       });
@@ -560,7 +568,11 @@ export class PocketServer {
       }
     }
     try {
-      if (url.pathname.startsWith('/api/') && (req.method === 'POST' || req.method === 'DELETE'))
+      if (
+        url.pathname.startsWith('/api/') &&
+        !url.pathname.startsWith('/api/v1/') &&
+        (req.method === 'POST' || req.method === 'DELETE')
+      )
         requireJson(req);
       const token = deviceCookieToken(req.headers.cookie);
       const protectedRoute = url.pathname.startsWith('/api/') || req.url?.startsWith('/models/');
@@ -568,6 +580,10 @@ export class PocketServer {
       if (device && token) res.setHeader('Set-Cookie', this.deviceCookie(req, token));
       if (url.pathname.startsWith('/api/auth/'))
         return await this.handleAuth(req, res, url, device);
+      if (url.pathname.startsWith('/api/v1/')) {
+        if (!this.machineApi) return this.json(res, { error: 'machine API unavailable' }, 503);
+        return await this.machineApi.handle(req, res, url);
+      }
       if (this.authRequired && protectedRoute && !device)
         return this.json(res, { error: 'unauthorized' }, 401);
       if (req.url?.startsWith('/models/')) return await this.dictationModels.serve(req, res);
@@ -692,6 +708,31 @@ export class PocketServer {
     const admin =
       isLoopback(req.socket.remoteAddress ?? '') && !!bearer && this.auth.isAdmin(bearer);
     if (!device && !admin) return this.json(res, { error: 'unauthorized' }, 401);
+    if (route.startsWith('/api/auth/agents')) {
+      if (!admin) return this.json(res, { error: 'local administrator required' }, 403);
+      if (route === '/api/auth/agents' && req.method === 'POST') {
+        const parsed = z
+          .object({
+            name: z.string().min(1).max(80),
+            scopes: z.array(z.enum(MACHINE_API_SCOPES)).min(1).default(['sessions:read']),
+          })
+          .strict()
+          .safeParse(await jsonBody(req));
+        if (!parsed.success) throw new AuthError(400, 'invalid agent definition');
+        return this.json(res, this.agentAuth.create(parsed.data), 201);
+      }
+      if (route === '/api/auth/agents' && req.method === 'GET') {
+        return this.json(res, { agents: this.agentAuth.list() });
+      }
+      if (route.startsWith('/api/auth/agents/') && req.method === 'DELETE') {
+        await jsonBody(req);
+        if (!this.agentAuth.revoke(decodeURIComponent(route.slice('/api/auth/agents/'.length)))) {
+          throw new AuthError(404, 'agent not found');
+        }
+        return this.json(res, { ok: true });
+      }
+      return this.json(res, { error: 'not found' }, 404);
+    }
     if (req.method === 'POST' || req.method === 'DELETE') {
       const body = await jsonBody(req);
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
@@ -795,6 +836,8 @@ export class PocketServer {
     for (const ws of this.clients) ws.close();
     this.clients.clear();
     this.deviceClients.clear();
+    this.machineApi?.close();
+    this.machineApi = undefined;
     this.unsubscribeRevoke?.();
     await new Promise<void>((r) => this.wss?.close(() => r()));
     await new Promise<void>((r) => this.http?.close(() => r()));

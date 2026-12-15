@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import type {
+  AgentsResponse,
+  CreateAgentResponse,
+  MachineApiScope,
+} from '../shared/machine-api.js';
+import { MACHINE_API_SCOPES } from '../shared/machine-api.js';
 import type { AuthStatus, DevicesResponse, PairingResponse } from '../shared/protocol.js';
 import type { Args } from './args.js';
 import { stateDir } from './paths.js';
@@ -27,9 +33,11 @@ export function adminRequest<T>(
   route: string,
   method = 'GET',
   options: Partial<Args> = {},
+  body?: unknown,
 ): Promise<T> {
   const url = runningServerUrl(options);
   const token = fs.readFileSync(path.join(stateDir(), 'admin.token'), 'utf8').trim();
+  const payload = method === 'POST' || method === 'DELETE' ? JSON.stringify(body ?? {}) : undefined;
   return new Promise((resolve, reject) => {
     const req = http.request(
       new URL(route, url),
@@ -39,7 +47,7 @@ export function adminRequest<T>(
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
-          ...(method === 'POST' || method === 'DELETE' ? { 'Content-Length': '2' } : {}),
+          ...(payload ? { 'Content-Length': String(Buffer.byteLength(payload)) } : {}),
         },
       },
       (res) => {
@@ -62,7 +70,7 @@ export function adminRequest<T>(
     );
     req.setTimeout(5000, () => req.destroy(new Error('server timeout')));
     req.on('error', reject);
-    req.end(method === 'POST' || method === 'DELETE' ? '{}' : undefined);
+    req.end(payload);
   });
 }
 
@@ -93,4 +101,47 @@ export async function listDevices(options: Partial<Args>): Promise<void> {
     process.stdout.write(
       `${device.id}  ${device.name}  Último uso / Last seen: ${new Date(device.lastSeenAt).toISOString()}\n`,
     );
+}
+
+export function parseAgentScopes(value: string | undefined): MachineApiScope[] {
+  if (!value) return ['sessions:read'];
+  const scopes = value
+    .split(',')
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+  const invalid = scopes.filter((scope) => !MACHINE_API_SCOPES.includes(scope as MachineApiScope));
+  if (!scopes.length || invalid.length) {
+    throw new Error(
+      `scopes inválidos / invalid scopes: ${invalid.join(', ') || value}. Usa / use ${MACHINE_API_SCOPES.join(',')}`,
+    );
+  }
+  return [...new Set(scopes)] as MachineApiScope[];
+}
+
+export async function createAgent(options: Partial<Args>): Promise<void> {
+  const name = options.agentName?.trim();
+  if (!name) throw new Error('create requiere --name / create requires --name');
+  const scopes = parseAgentScopes(options.agentScopes);
+  const created = await adminRequest<CreateAgentResponse>('/api/auth/agents', 'POST', options, {
+    name,
+    scopes,
+  });
+  process.stdout.write(
+    `Agente creado / Agent created\n` +
+      `id: ${created.agent.id}\n` +
+      `scopes: ${created.agent.scopes.join(',')}\n` +
+      `token: ${created.token}\n\n` +
+      `Guarda este token ahora; no se volverá a mostrar / Save this token now; it will not be shown again.\n`,
+  );
+}
+
+export async function listAgents(options: Partial<Args>): Promise<void> {
+  const { agents } = await adminRequest<AgentsResponse>('/api/auth/agents', 'GET', options);
+  process.stdout.write('Agentes de máquina / Machine agents\n');
+  if (!agents.length) process.stdout.write('Ninguno / None\n');
+  for (const agent of agents) {
+    process.stdout.write(
+      `${agent.id}  ${agent.name}  scopes: ${agent.scopes.join(',')}  Último uso / Last seen: ${new Date(agent.lastSeenAt).toISOString()}\n`,
+    );
+  }
 }
