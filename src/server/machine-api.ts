@@ -6,7 +6,12 @@ import type {
   MachineRun,
   MachineSession,
 } from '../shared/machine-api.js';
-import type { ServerMessage, SessionEvent, SessionState, SessionSummary } from '../shared/protocol.js';
+import type {
+  ServerMessage,
+  SessionEvent,
+  SessionState,
+  SessionSummary,
+} from '../shared/protocol.js';
 import type { AgentAuthStore } from './agent-auth.js';
 import type { SessionManager } from './sessions.js';
 
