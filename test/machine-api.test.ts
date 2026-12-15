@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgentProcess } from '../src/server/acp/agent.js';
 import { PocketServer } from '../src/server/http.js';
 import { Logger, StderrSink } from '../src/server/log.js';
@@ -296,6 +296,32 @@ it('enforces the machine policy for session creation and initial modes', async (
   expect(await creationDisabled.json()).toMatchObject({
     error: { code: 'machine_create_disabled' },
   });
+});
+
+it('rejects initial modes when the agent cannot clean up a failed create', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const canDelete = vi.spyOn(sessionManager, 'canDeleteSessions').mockReturnValue(false);
+  try {
+    const before = (await (await api('/api/v1/sessions', { token: created.token })).json()) as {
+      sessions: unknown[];
+    };
+    const response = await api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'machine_mode_create_unsupported' },
+    });
+    const listed = (await (await api('/api/v1/sessions', { token: created.token })).json()) as {
+      sessions: unknown[];
+    };
+    expect(listed.sessions).toHaveLength(before.sessions.length);
+  } finally {
+    canDelete.mockRestore();
+  }
 });
 
 it('changes modes through the machine API only for allowed modes', async () => {

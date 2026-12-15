@@ -163,6 +163,7 @@ function MachinePolicyCard() {
   const choices = [
     ...new Set([
       ...COMMON_MACHINE_MODES,
+      ...policy.allowedModes,
       ...[...open.values()].flatMap((state) => state.modes.map((mode) => mode.id)),
     ]),
   ];

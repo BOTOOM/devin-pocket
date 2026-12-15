@@ -662,6 +662,10 @@ export class SessionManager {
     void this.list().catch((e) => this.log.warn(`session/list: ${(e as Error).message}`));
   }
 
+  canDeleteSessions(): boolean {
+    return !!this.agent.agentInfo?.caps.deleteSessions;
+  }
+
   async delete(sessionId: string): Promise<void> {
     if (this.stepMutations.has(sessionId)) throw new Error('session step operation in progress');
     await this.agent.deleteSession(sessionId);

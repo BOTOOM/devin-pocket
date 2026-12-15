@@ -434,18 +434,36 @@ export class MachineApi {
         'machine session creation is disabled',
       );
     }
-    if (mode) this.requireModePolicy(mode);
+    if (mode) {
+      this.requireModePolicy(mode);
+      if (!this.deps.sessions.canDeleteSessions()) {
+        throw new MachineApiError(
+          409,
+          'machine_mode_create_unsupported',
+          'agent cannot safely create a session with an initial mode',
+        );
+      }
+    }
     const created = await this.deps.sessions.create(cwd);
     if (!mode) return publicSession(created);
     try {
       return await this.applyMode(created.sessionId, mode);
     } catch (error) {
+      let cleanupFailed = false;
       try {
         await this.deps.sessions.delete(created.sessionId);
       } catch {
+        cleanupFailed = true;
         try {
           this.deps.sessions.close(created.sessionId);
         } catch {}
+      }
+      if (cleanupFailed) {
+        throw new MachineApiError(
+          500,
+          'machine_mode_cleanup_failed',
+          `${(error as Error).message}; created session ${created.sessionId} could not be removed`,
+        );
       }
       throw error;
     }
