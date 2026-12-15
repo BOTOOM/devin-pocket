@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { AgentProcess } from '../src/server/acp/agent.js';
 import { PocketServer } from '../src/server/http.js';
@@ -224,6 +226,66 @@ it('runs prompts asynchronously and returns the same run for an idempotent retry
   expect(transcript.items.some((item) => item.kind === 'assistant' && item.text.length > 0)).toBe(
     true,
   );
+});
+
+it('exposes the same machine operations through the MCP endpoint', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  const client = new Client({ name: 'machine-api-test', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${created.token}` } },
+  });
+  await client.connect(transport);
+
+  const tools = await client.listTools();
+  expect(tools.tools.map((tool) => tool.name)).toEqual(
+    expect.arrayContaining([
+      'pocket_list_sessions',
+      'pocket_create_session',
+      'pocket_open_session',
+      'pocket_send_message',
+      'pocket_wait_run',
+      'pocket_get_events',
+      'pocket_get_transcript',
+      'pocket_cancel',
+    ]),
+  );
+
+  const createdResult = await client.callTool({
+    name: 'pocket_create_session',
+    arguments: { cwd: process.cwd() },
+  });
+  const createdData = createdResult.structuredContent as {
+    session: { sessionId: string; open: boolean };
+  };
+  expect(createdData.session.open).toBe(true);
+
+  const sentResult = await client.callTool({
+    name: 'pocket_send_message',
+    arguments: {
+      sessionId: createdData.session.sessionId,
+      text: 'STEP_FIXTURE through mcp',
+      clientRequestId: 'mcp-req-1',
+    },
+  });
+  const sent = sentResult.structuredContent as { run: MachineRun; created: boolean };
+  expect(sent.created).toBe(true);
+  expect(sent.run.status).toBe('running');
+
+  const waitedResult = await client.callTool({
+    name: 'pocket_wait_run',
+    arguments: { runId: sent.run.id, timeoutMs: 10_000 },
+  });
+  const waited = waitedResult.structuredContent as { run: MachineRun };
+  expect(waited.run.status).toBe('done');
+
+  const transcriptResult = await client.callTool({
+    name: 'pocket_get_transcript',
+    arguments: { sessionId: createdData.session.sessionId },
+  });
+  const transcript = transcriptResult.structuredContent as MachineTranscriptResponse;
+  expect(transcript.items.some((item) => item.text.includes('through mcp'))).toBe(true);
+
+  await client.close();
 });
 
 it('rejects a second machine prompt while the session is busy and accepts cancellation', async () => {

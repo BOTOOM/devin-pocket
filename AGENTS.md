@@ -27,7 +27,8 @@ devin acp child (stdio JSON-RPC)
   → src/server/acp/normalize.ts  ACP SessionUpdate → SessionEvent
   → src/server/sessions.ts       SessionManager: open sessions, permissions, session list
   → src/server/http.ts           PocketServer: HTTP static + /api/* + /ws WebSocket
-  → src/server/machine-api.ts    stable machine-facing /api/v1 (async runs)
+  → src/server/machine-api.ts    stable machine-facing /api/v1 service layer (async runs)
+  → src/server/mcp.ts            stateless Streamable HTTP /mcp facade over machine-api
   ↔ src/shared/protocol.ts       wire types (ClientCommand / ServerMessage / CatalogState)
   ↔ src/shared/reducer.ts        pure applyEvent() SessionState reducer (shared client+server)
   → src/web/*                    React 19 PWA (Vite build → dist/web/)
@@ -55,8 +56,8 @@ devin acp child (stdio JSON-RPC)
 - **Paths**: `src/server/paths.ts` — XDG dirs; state (logs, pidfile, titles) in
   `$XDG_STATE_HOME/devin-pocket` (default `~/.local/state/devin-pocket`), config in
   `~/.config/devin-pocket/config.json`, model cache in `~/.cache/devin-pocket`.
-- **Machine API auth**: `/api/v1` is independent from browser pairing and always
-  requires a scoped `dpa_...` bearer credential (`agents.json`, hashes only). These
+- **Machine API auth**: `/api/v1` and `/mcp` are independent from browser pairing
+  and always require a scoped `dpa_...` bearer credential (`agents.json`, hashes only). These
   are not Devin API keys or a product login; they only authorize access to the
   already-authenticated local Pocket gateway. Management is loopback-admin-only
   (`devin-pocket agents ...`). Runs are in-memory and prompts are text-only.
@@ -72,7 +73,10 @@ devin acp child (stdio JSON-RPC)
   (8 images per prompt, up to 10 MiB each and 20 MiB raw total; see `src/shared/attachments.ts`),
   `/api/health` `/api/doctor` `/api/fs`, auth/admin routes, static file guard.
 - `src/server/machine-api.ts`, `src/shared/machine-api.ts` — stable `/api/v1`
-  machine contract, scoped bearer auth checks and async run tracking.
+  machine contract/service layer, scoped bearer auth checks and async run tracking.
+- `src/server/mcp.ts` — stateless Streamable HTTP `/mcp` facade using
+  `@modelcontextprotocol/sdk`; every POST gets a per-request SDK server/transport
+  and reuses MachineApi operations/scopes. Do not add MCP-only privileged paths.
 - `src/server/agent-auth.ts` — machine agent credential store (`agents.json`,
   plaintext token shown only once by the admin API).
 - `src/server/acp/agent.ts` — AgentProcess (see ACP facts below).
