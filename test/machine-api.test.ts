@@ -18,6 +18,7 @@ import type {
 let root: string;
 let server: PocketServer;
 let agent: AgentProcess;
+let sessionManager: SessionManager;
 let base: string;
 let admin: string;
 const cleanups: (() => Promise<void>)[] = [];
@@ -48,6 +49,7 @@ async function boot() {
     },
   );
   sessions = new SessionManager(agent, [{ path: process.cwd(), name: 'repo' }], log);
+  sessionManager = sessions;
   server = new PocketServer({
     agent,
     sessions,
@@ -353,6 +355,37 @@ it('marks warm history reloads so incremental machine clients resynchronize', as
   ).json()) as MachineEventsResponse;
   expect(
     incremental.events.some(
+      (entry) => entry.event.type === 'transcriptReset' && entry.event.reason === 'reload',
+    ),
+  ).toBe(true);
+});
+
+it('keeps machine event cursors monotonic across close and reopen', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  const token = created.token;
+  const open = () =>
+    api('/api/v1/sessions/fake-session-middle/open', {
+      method: 'POST',
+      token,
+      body: { cwd: process.cwd() },
+    });
+
+  expect((await open()).status).toBe(200);
+  const before = (await (
+    await api('/api/v1/sessions/fake-session-middle/events?afterSeq=0', { token })
+  ).json()) as MachineEventsResponse;
+  sessionManager.close('fake-session-middle');
+  expect((await open()).status).toBe(200);
+
+  const after = (await (
+    await api(`/api/v1/sessions/fake-session-middle/events?afterSeq=${before.latestSeq}`, {
+      token,
+    })
+  ).json()) as MachineEventsResponse;
+  expect(after.latestSeq).toBeGreaterThan(before.latestSeq);
+  expect(after.events.every((entry) => entry.seq > before.latestSeq)).toBe(true);
+  expect(
+    after.events.some(
       (entry) => entry.event.type === 'transcriptReset' && entry.event.reason === 'reload',
     ),
   ).toBe(true);

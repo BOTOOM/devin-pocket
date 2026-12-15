@@ -88,6 +88,7 @@ function saveTitle(sessionId: string, title: string): void {
 export class SessionManager {
   private sessions = new Map<string, SessionState>();
   private eventLog = new Map<string, { seq: number; event: SessionEvent; at: number }[]>();
+  private seqFloor = new Map<string, number>();
   private subagentParents = new Map<string, string>();
   private listeners = new Set<Send>();
   private permissions = new Map<string, PendingPermission>();
@@ -208,7 +209,10 @@ export class SessionManager {
   private ensure(sessionId: string, cwd?: string): SessionState {
     let s = this.sessions.get(sessionId);
     if (!s) {
-      s = initialSessionState(sessionId, cwd ?? process.cwd());
+      s = {
+        ...initialSessionState(sessionId, cwd ?? process.cwd()),
+        seq: this.seqFloor.get(sessionId) ?? 0,
+      };
       this.sessions.set(sessionId, s);
     }
     return s;
@@ -508,6 +512,7 @@ export class SessionManager {
     // wait for it so it can't release the lock we're about to take.
     await this.closing.get(sessionId);
     const state = this.ensure(sessionId, cwd);
+    const continuedAfterClose = this.seqFloor.has(sessionId);
     const warm = this.hydrated.has(sessionId);
     const caps = this.agent.agentInfo?.caps;
     const needsReplay = this.needsReplay.has(sessionId) || mode !== 'reconnect';
@@ -519,6 +524,9 @@ export class SessionManager {
       (!needsReplay || !caps.loadSession);
     const replayBase =
       mode === 'rewind' ? { ...initialSessionState(sessionId, cwd), title: state.title } : state;
+    if (!warm && continuedAfterClose) {
+      this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'reload' });
+    }
     if (!warm) this.emitEvent(sessionId, { type: 'loading', loading: true });
     const stat = {
       updates: 0,
@@ -620,6 +628,8 @@ export class SessionManager {
     this.revertPreviews.delete(sessionId);
     // resolve pending permission requests so the agent's turn can unwind
     this.cancelPendingRequests((id) => this.sessionRoute(id).root === sessionId);
+    const current = this.sessions.get(sessionId);
+    if (current) this.seqFloor.set(sessionId, current.seq);
     this.sessions.delete(sessionId);
     this.eventLog.delete(sessionId);
     this.hydrated.delete(sessionId);
