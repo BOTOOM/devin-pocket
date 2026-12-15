@@ -231,6 +231,25 @@ export function SettingsScreen() {
                   onCheckedChange={(v) => setPrefs({ enterToSend: v })}
                 />
               </div>
+              <Separator />
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <Label>{t('settings.sendMode')}</Label>
+                  <p className="text-xs text-muted-foreground">{t('settings.sendMode.hint')}</p>
+                </div>
+                <ToggleGroup
+                  type="single"
+                  value={prefs.sendMode}
+                  onValueChange={(v) => v && setPrefs({ sendMode: v as typeof prefs.sendMode })}
+                >
+                  <ToggleGroupItem value="direct" className="px-3">
+                    {t('settings.sendMode.direct')}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="queue" className="px-3">
+                    {t('settings.sendMode.queue')}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
             </CardContent>
           </Card>
 
