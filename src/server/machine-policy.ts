@@ -64,9 +64,15 @@ export class MachinePolicyStore {
 
   update(input: unknown): MachinePolicy {
     const patch = PolicyPatch.parse(input);
+    const previous = this.policy;
     this.policy = { ...this.policy, ...patch };
     this.policy.allowedModes = [...new Set(this.policy.allowedModes)];
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      this.policy = previous;
+      throw error;
+    }
     return this.get();
   }
 }
