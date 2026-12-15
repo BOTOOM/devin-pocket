@@ -573,6 +573,9 @@ export class SessionManager {
         attached = applyEvent(attached, { type: 'configOptions', options: res.configOptions });
       }
       this.sessions.set(sessionId, attached);
+      if (stat.staged && mode !== 'rewind') {
+        this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'reload' });
+      }
       if (mode === 'rewind') {
         this.eventLog.delete(sessionId);
         this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'revert' });

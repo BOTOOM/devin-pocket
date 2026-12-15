@@ -465,7 +465,8 @@ Events use monotonically increasing `seq` values for an open session. Poll
 `events?afterSeq=<lastSeq>` and keep the newest returned `seq`; only the latest
 500 events are retained, so a response with `truncated: true` means you should
 resync from `afterSeq=0` or use the transcript. A `transcriptReset` event means
-Pocket rewound the session; discard incremental state and resync. Binary media/resource
+Pocket rewound or reloaded the session history; discard incremental state and resync
+from the transcript. Binary media/resource
 payloads are redacted and long strings are truncated in event responses. The transcript is a reduced,
 machine-friendly projection of user/assistant text, thoughts, tool status,
 command output, locations and diffs. Both endpoints require the session to be

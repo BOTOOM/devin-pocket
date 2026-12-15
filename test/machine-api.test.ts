@@ -330,6 +330,34 @@ it('opens an existing agent session through the machine API', async () => {
   expect(await invalid.json()).toMatchObject({ error: { code: 'invalid_cwd' } });
 });
 
+it('marks warm history reloads so incremental machine clients resynchronize', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  const token = created.token;
+  const open = () =>
+    api('/api/v1/sessions/fake-session-middle/open', {
+      method: 'POST',
+      token,
+      body: { cwd: process.cwd() },
+    });
+
+  expect((await open()).status).toBe(200);
+  const initial = (await (
+    await api('/api/v1/sessions/fake-session-middle/events?afterSeq=0', { token })
+  ).json()) as MachineEventsResponse;
+  expect((await open()).status).toBe(200);
+
+  const incremental = (await (
+    await api(`/api/v1/sessions/fake-session-middle/events?afterSeq=${initial.latestSeq}`, {
+      token,
+    })
+  ).json()) as MachineEventsResponse;
+  expect(
+    incremental.events.some(
+      (entry) => entry.event.type === 'transcriptReset' && entry.event.reason === 'reload',
+    ),
+  ).toBe(true);
+});
+
 it('redacts binary event payloads without dropping textual data fields', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
   const token = created.token;
