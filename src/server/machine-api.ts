@@ -123,6 +123,16 @@ function blockText(block: ContentBlock): string {
   return `[resource ${block.resource.uri}]`;
 }
 
+function rawOutputText(rawOutput: unknown): string {
+  if (rawOutput === undefined) return '';
+  if (typeof rawOutput === 'string') return truncateMachineString(rawOutput);
+  try {
+    return truncateMachineString(JSON.stringify(rawOutput, null, 2));
+  } catch {
+    return '[unserializable output]';
+  }
+}
+
 function machineTranscriptItem(item: TranscriptItem): MachineTranscriptItem[] {
   if (item.kind === 'user' || item.kind === 'sessionMessage') {
     return [
@@ -146,10 +156,11 @@ function machineTranscriptItem(item: TranscriptItem): MachineTranscriptItem[] {
     ];
   }
   if (item.kind === 'tool') {
-    const output = item.content
+    const contentOutput = item.content
       .filter((content) => content.type === 'content')
       .map((content) => (content.type === 'content' ? blockText(content.content) : ''))
       .join('');
+    const output = contentOutput || rawOutputText(item.rawOutput);
     return [
       {
         id: item.id,
