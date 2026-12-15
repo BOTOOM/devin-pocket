@@ -215,14 +215,12 @@ class MachineRunManager {
 
   private prune(): void {
     if (this.runs.size <= MAX_RUNS) return;
+    // Idempotent runs stay resident: evicting them would make a retry duplicate the prompt.
     const completed = [...this.runs.values()]
-      .filter((run) => run.completedAt)
+      .filter((run) => run.completedAt && !this.idempotencyByRun.has(run.id))
       .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0));
     for (const run of completed.slice(0, this.runs.size - MAX_RUNS)) {
       this.runs.delete(run.id);
-      const key = this.idempotencyByRun.get(run.id);
-      if (key) this.idempotency.delete(key);
-      this.idempotencyByRun.delete(run.id);
     }
   }
 }
