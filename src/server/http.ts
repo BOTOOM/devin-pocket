@@ -568,7 +568,11 @@ export class PocketServer {
       }
     }
     try {
-      if (url.pathname.startsWith('/api/') && (req.method === 'POST' || req.method === 'DELETE'))
+      if (
+        url.pathname.startsWith('/api/') &&
+        !url.pathname.startsWith('/api/v1/') &&
+        (req.method === 'POST' || req.method === 'DELETE')
+      )
         requireJson(req);
       const token = deviceCookieToken(req.headers.cookie);
       const protectedRoute = url.pathname.startsWith('/api/') || req.url?.startsWith('/models/');

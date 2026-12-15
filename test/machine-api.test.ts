@@ -143,6 +143,16 @@ it('runs prompts asynchronously and returns the same run for an idempotent retry
   expect((await api('/api/v1/sessions')).status).toBe(401);
   expect((await api('/api/v1/sessions', { token: 'dpa_wrong' })).status).toBe(401);
 
+  const wrongMediaType = await fetch(`${base}/api/v1/sessions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: '{}',
+  });
+  expect(wrongMediaType.status).toBe(415);
+  expect(await wrongMediaType.json()).toMatchObject({
+    error: { code: 'unsupported_media_type' },
+  });
+
   const sessionResponse = await api('/api/v1/sessions', {
     method: 'POST',
     token,
