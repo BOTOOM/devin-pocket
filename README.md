@@ -477,6 +477,32 @@ public-internet API by itself. Expose it only through your HTTPS/access-controll
 tunnel. Approval requests are intentionally not auto-approved: when a run enters
 `awaitingPermission`, approve or reject it from the normal Pocket UI.
 
+### MCP endpoint
+
+Pocket also exposes a stateless Streamable HTTP MCP endpoint at `POST /mcp`. It uses
+the same `Authorization: Bearer dpa_...` credential and scopes as `/api/v1`; there is
+no separate MCP credential. The endpoint is intended for remote AI clients behind the
+same HTTPS/access-controlled tunnel.
+
+Available tools:
+
+| Tool | Purpose |
+| --- | --- |
+| `pocket_list_sessions` | list sessions and state |
+| `pocket_create_session` | create/open a session in a cwd |
+| `pocket_open_session` | open/load an existing session |
+| `pocket_send_message` | start an asynchronous text prompt |
+| `pocket_wait_run` | wait up to 120s for a run state |
+| `pocket_get_events` | read incremental events by sequence |
+| `pocket_get_transcript` | read the machine-friendly transcript |
+| `pocket_cancel` | cancel the active turn |
+
+A typical MCP client entry points at `https://your-tunnel.example/mcp` and sends the
+token in an `Authorization` header. Exact configuration syntax depends on the client.
+`pocket_send_message` is deliberately asynchronous: capture `run.id`, then call
+`pocket_wait_run` and `pocket_get_transcript`. Human approval is still required for
+permission requests.
+
 ## Troubleshooting and FAQ
 
 ```sh

@@ -467,6 +467,31 @@ exponer directamente a internet. Publícala únicamente mediante tu túnel HTTPS
 control de acceso. Las solicitudes de permiso no se autoaprueban: cuando un run entra en
 `awaitingPermission`, aprueba o rechaza desde la interfaz normal de Pocket.
 
+### Endpoint MCP
+
+Pocket también expone un endpoint MCP Streamable HTTP sin estado en `POST /mcp`. Usa la
+misma credencial `Authorization: Bearer dpa_...` y los mismos scopes que `/api/v1`; no
+existe una credencial MCP separada. Está pensado para clientes de IA remotos detrás del
+mismo túnel HTTPS con control de acceso.
+
+Herramientas disponibles:
+
+| Herramienta | Propósito |
+| --- | --- |
+| `pocket_list_sessions` | listar sesiones y estado |
+| `pocket_create_session` | crear/abrir una sesión en un cwd |
+| `pocket_open_session` | abrir/cargar una sesión existente |
+| `pocket_send_message` | iniciar un prompt de texto asíncrono |
+| `pocket_wait_run` | esperar hasta 120s por el estado de un run |
+| `pocket_get_events` | leer eventos incrementales por secuencia |
+| `pocket_get_transcript` | leer el transcript apto para máquinas |
+| `pocket_cancel` | cancelar el turno activo |
+
+Un cliente MCP típico apunta a `https://tu-tunel.example/mcp` y envía el token en un
+header `Authorization`. La sintaxis exacta de configuración depende del cliente.
+`pocket_send_message` es deliberadamente asíncrono: conserva `run.id`, luego llama
+`pocket_wait_run` y `pocket_get_transcript`. Los permisos siguen requiriendo aprobación humana.
+
 ## Diagnóstico y preguntas frecuentes
 
 ```sh

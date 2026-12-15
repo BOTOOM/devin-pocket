@@ -43,6 +43,7 @@ import { doctorReport } from './doctor.js';
 import { browse, browsePath, cwdAllowed, homeDir, search } from './fs-search.js';
 import { type Logger, logFiles, readLogs, redact } from './log.js';
 import { MachineApi } from './machine-api.js';
+import { PocketMcpServer } from './mcp.js';
 import { isLoopback, loopbackHostAllowed, pairingUrls } from './network.js';
 import { agentStderrFile, type Config, platformInfo, stateDir, VERSION } from './paths.js';
 import { listPorts } from './ports.js';
@@ -170,6 +171,7 @@ export class PocketServer {
   private auth!: AuthStore;
   private agentAuth!: AgentAuthStore;
   private machineApi?: MachineApi;
+  private mcp?: PocketMcpServer;
   private deviceClients = new Map<WebSocket, string>();
   private verifiedDevices = new WeakMap<http.IncomingMessage, { id: string; token: string }>();
   private unsubscribeRevoke?: () => void;
@@ -277,6 +279,7 @@ export class PocketServer {
       this.auth = this.deps.auth ?? new AuthStore();
       this.agentAuth = this.deps.agentAuth ?? new AgentAuthStore();
       this.machineApi = new MachineApi({ sessions, agentAuth: this.agentAuth });
+      this.mcp = new PocketMcpServer({ machineApi: this.machineApi, agentAuth: this.agentAuth });
       this.unsubscribeRevoke = this.auth.onRevoke((id) => {
         for (const [ws, device] of this.deviceClients) if (device === id) ws.terminate();
       });
@@ -551,6 +554,13 @@ export class PocketServer {
       url = new URL(req.url ?? '/', 'http://localhost');
     } catch {
       return this.json(res, { error: 'invalid URL' }, 400);
+    }
+    if (url.pathname === '/mcp') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!this.originAllowed(req.headers.origin, req.headers.host))
+        return this.json(res, { error: 'forbidden origin' }, 403);
+      if (!this.mcp) return this.json(res, { error: 'MCP unavailable' }, 503);
+      return await this.mcp.handle(req, res);
     }
     if (url.pathname.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     if (
@@ -838,6 +848,7 @@ export class PocketServer {
     this.deviceClients.clear();
     this.machineApi?.close();
     this.machineApi = undefined;
+    this.mcp = undefined;
     this.unsubscribeRevoke?.();
     await new Promise<void>((r) => this.wss?.close(() => r()));
     await new Promise<void>((r) => this.http?.close(() => r()));

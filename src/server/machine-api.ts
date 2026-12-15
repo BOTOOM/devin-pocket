@@ -359,6 +359,93 @@ export class MachineApi {
     this.runs.close();
   }
 
+  async listSessions(): Promise<MachineSession[]> {
+    const open = this.deps.sessions.openStates();
+    const summaries = await this.deps.sessions.list(undefined, undefined, false);
+    const byId = new Map(
+      summaries.map((summary) => [
+        summary.sessionId,
+        publicSession(
+          open.find((state) => state.sessionId === summary.sessionId),
+          summary,
+        ),
+      ]),
+    );
+    for (const state of open) {
+      if (!byId.has(state.sessionId)) byId.set(state.sessionId, publicSession(state));
+    }
+    return [...byId.values()];
+  }
+
+  async createSession(cwd: string): Promise<MachineSession> {
+    return publicSession(await this.deps.sessions.create(cwd));
+  }
+
+  getSession(sessionId: string): MachineSession {
+    const state = this.deps.sessions.openStates().find((s) => s.sessionId === sessionId);
+    const summary = this.deps.sessions.summaries().find((s) => s.sessionId === sessionId);
+    if (!state && !summary)
+      throw new MachineApiError(404, 'session_not_found', 'session not found');
+    return publicSession(state, summary);
+  }
+
+  async openSession(sessionId: string, cwd: string): Promise<MachineSession> {
+    this.requireRootSession(sessionId);
+    return publicSession(
+      await this.deps.sessions.open(sessionId, this.deps.sessions.validateWorkspaceCwd(cwd)),
+    );
+  }
+
+  events(sessionId: string, afterSeq: number, limit: number) {
+    const result = this.deps.sessions.eventsSince(sessionId, afterSeq, limit);
+    if (!result) throw new MachineApiError(404, 'session_not_open', 'session is not open');
+    return {
+      sessionId,
+      ...result,
+      events: result.events.map((entry) => ({
+        ...entry,
+        event: sanitizeMachineEvent(entry.event),
+      })),
+    };
+  }
+
+  transcript(sessionId: string) {
+    const state = this.deps.sessions.openStates().find((s) => s.sessionId === sessionId);
+    if (!state) throw new MachineApiError(404, 'session_not_open', 'session is not open');
+    return { session: publicSession(state), items: machineTranscript(state) };
+  }
+
+  startPrompt(
+    agent: MachineAgent,
+    sessionId: string,
+    input: { text: string; clientRequestId?: string },
+  ) {
+    return this.runs.start({
+      agent,
+      sessionId,
+      text: input.text,
+      ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
+    });
+  }
+
+  getRun(runId: string): MachineRun {
+    const run = this.runs.get(runId);
+    if (!run) throw new MachineApiError(404, 'run_not_found', 'run not found');
+    return run;
+  }
+
+  async cancelSession(sessionId: string): Promise<MachineRun | undefined> {
+    this.requireRootSession(sessionId);
+    await this.deps.sessions.cancel(sessionId);
+    return this.runs.activeForSession(sessionId);
+  }
+
+  requireScope(agent: MachineAgent, scope: MachineApiScope): void {
+    if (!agent.scopes.includes(scope)) {
+      throw new MachineApiError(403, 'missing_scope', `missing required scope: ${scope}`);
+    }
+  }
+
   private json(res: http.ServerResponse, body: unknown, status = 200): void {
     const payload = JSON.stringify(body);
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -381,12 +468,6 @@ export class MachineApi {
     return agent;
   }
 
-  private requireScope(agent: MachineAgent, scope: MachineApiScope): void {
-    if (!agent.scopes.includes(scope)) {
-      throw new MachineApiError(403, 'missing_scope', `missing required scope: ${scope}`);
-    }
-  }
-
   private reauthenticate(req: http.IncomingMessage, scope: MachineApiScope): MachineAgent {
     const agent = this.authenticate(req, false);
     this.requireScope(agent, scope);
@@ -407,21 +488,7 @@ export class MachineApi {
 
       if (resource === 'sessions' && !id && req.method === 'GET') {
         this.requireScope(agent, 'sessions:read');
-        const open = this.deps.sessions.openStates();
-        const summaries = await this.deps.sessions.list(undefined, undefined, false);
-        const byId = new Map(
-          summaries.map((summary) => [
-            summary.sessionId,
-            publicSession(
-              open.find((state) => state.sessionId === summary.sessionId),
-              summary,
-            ),
-          ]),
-        );
-        for (const state of open) {
-          if (!byId.has(state.sessionId)) byId.set(state.sessionId, publicSession(state));
-        }
-        this.json(res, { sessions: [...byId.values()] });
+        this.json(res, { sessions: await this.listSessions() });
         return;
       }
 
@@ -429,18 +496,13 @@ export class MachineApi {
         this.requireScope(agent, 'sessions:write');
         const body = CreateSession.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
-        const state = await this.deps.sessions.create(body.cwd);
-        this.json(res, { session: publicSession(state) }, 201);
+        this.json(res, { session: await this.createSession(body.cwd) }, 201);
         return;
       }
 
       if (resource === 'sessions' && id && !action && req.method === 'GET') {
         this.requireScope(agent, 'sessions:read');
-        const state = this.deps.sessions.openStates().find((s) => s.sessionId === id);
-        const summary = this.deps.sessions.summaries().find((s) => s.sessionId === id);
-        if (!state && !summary)
-          throw new MachineApiError(404, 'session_not_found', 'session not found');
-        this.json(res, { session: publicSession(state, summary) });
+        this.json(res, { session: this.getSession(id) });
         return;
       }
 
@@ -449,11 +511,7 @@ export class MachineApi {
         this.requireRootSession(id);
         const body = CreateSession.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
-        const state = await this.deps.sessions.open(
-          id,
-          this.deps.sessions.validateWorkspaceCwd(body.cwd),
-        );
-        this.json(res, { session: publicSession(state) });
+        this.json(res, { session: await this.openSession(id, body.cwd) });
         return;
       }
 
@@ -464,24 +522,13 @@ export class MachineApi {
           Math.max(Number(url.searchParams.get('limit') ?? '100') || 100, 1),
           200,
         );
-        const result = this.deps.sessions.eventsSince(id, afterSeq, limit);
-        if (!result) throw new MachineApiError(404, 'session_not_open', 'session is not open');
-        this.json(res, {
-          sessionId: id,
-          ...result,
-          events: result.events.map((entry) => ({
-            ...entry,
-            event: sanitizeMachineEvent(entry.event),
-          })),
-        });
+        this.json(res, this.events(id, afterSeq, limit));
         return;
       }
 
       if (resource === 'sessions' && id && action === 'transcript' && req.method === 'GET') {
         this.requireScope(agent, 'sessions:read');
-        const state = this.deps.sessions.openStates().find((s) => s.sessionId === id);
-        if (!state) throw new MachineApiError(404, 'session_not_open', 'session is not open');
-        this.json(res, { session: publicSession(state), items: machineTranscript(state) });
+        this.json(res, this.transcript(id));
         return;
       }
 
@@ -489,9 +536,7 @@ export class MachineApi {
         this.requireScope(agent, 'prompts:write');
         const body = PromptBody.parse(await jsonBody(req));
         const currentAgent = this.reauthenticate(req, 'prompts:write');
-        const result = this.runs.start({
-          agent: currentAgent,
-          sessionId: id,
+        const result = this.startPrompt(currentAgent, id, {
           text: body.text,
           ...(body.clientRequestId ? { clientRequestId: body.clientRequestId } : {}),
         });
@@ -504,16 +549,13 @@ export class MachineApi {
         this.requireRootSession(id);
         EmptyBody.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
-        await this.deps.sessions.cancel(id);
-        this.json(res, { ok: true, run: this.runs.activeForSession(id) }, 202);
+        this.json(res, { ok: true, run: await this.cancelSession(id) }, 202);
         return;
       }
 
       if (resource === 'runs' && id && !action && req.method === 'GET') {
         this.requireScope(agent, 'sessions:read');
-        const run = this.runs.get(id);
-        if (!run) throw new MachineApiError(404, 'run_not_found', 'run not found');
-        this.json(res, { run });
+        this.json(res, { run: this.getRun(id) });
         return;
       }
 
