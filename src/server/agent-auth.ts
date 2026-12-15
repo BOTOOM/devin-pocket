@@ -74,15 +74,21 @@ export class AgentAuthStore {
     return { agent: publicAgent(agent), token };
   }
 
-  authenticate(token: string | undefined): MachineAgent | undefined {
+  authenticate(token: string | undefined, touch = true): MachineAgent | undefined {
     if (!token || !AGENT_TOKEN_PATTERN.test(token)) return;
     const tokenHash = Buffer.from(hash(token), 'hex');
     const agent = this.agents.find((value) =>
       timingSafeEqual(Buffer.from(value.tokenHash, 'hex'), tokenHash),
     );
     if (!agent) return;
-    agent.lastSeenAt = this.now();
-    this.save();
+    if (touch) {
+      agent.lastSeenAt = this.now();
+      try {
+        this.save();
+      } catch {
+        // lastSeenAt is diagnostic; authentication must not depend on rewriting it.
+      }
+    }
     return publicAgent(agent);
   }
 
