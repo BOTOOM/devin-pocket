@@ -78,7 +78,9 @@ function sanitizeMachineValue(value: unknown, depth = 0): unknown {
   const copy: Record<string, unknown> = {};
   let redactedBytes = 0;
   for (const [key, entry] of Object.entries(source)) {
-    if ((key === 'data' || key === 'blob') && typeof entry === 'string') {
+    const mediaData = key === 'data' && (source.type === 'image' || source.type === 'audio');
+    const resourceBlob = key === 'blob' && typeof source.uri === 'string';
+    if ((mediaData || resourceBlob) && typeof entry === 'string') {
       redactedBytes += entry.length;
       copy[key] = '';
     } else {
