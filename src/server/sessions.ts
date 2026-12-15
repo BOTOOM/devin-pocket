@@ -573,6 +573,10 @@ export class SessionManager {
         attached = applyEvent(attached, { type: 'configOptions', options: res.configOptions });
       }
       this.sessions.set(sessionId, attached);
+      if (mode === 'rewind') {
+        this.eventLog.delete(sessionId);
+        this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'revert' });
+      }
       stat.addedSubagents.clear();
       this.agent.trackOpen(sessionId, cwd);
       this.hydrated.add(sessionId);

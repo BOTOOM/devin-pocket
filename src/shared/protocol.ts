@@ -390,6 +390,7 @@ export type SessionEvent =
   | { type: 'elicitationRequested'; request: ElicitationRequest }
   | { type: 'elicitationResolved'; requestId: string }
   | { type: 'loading'; loading: boolean }
+  | { type: 'transcriptReset'; reason: 'revert' }
   | { type: 'system'; text: string; level: 'info' | 'warn' | 'error' }
   | { type: 'error'; message?: string };
 

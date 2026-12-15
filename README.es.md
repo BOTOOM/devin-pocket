@@ -453,7 +453,10 @@ de Pocket. Una sesión ocupada rechaza un segundo prompt de máquina con
 Los eventos usan valores `seq` crecientes para una sesión abierta. Consulta
 `events?afterSeq=<ultimoSeq>` y conserva el `seq` más nuevo devuelto; solo se retienen
 los últimos 500 eventos, así que `truncated: true` significa que debes resincronizar
-desde `afterSeq=0` o usar el transcript. El transcript es una proyección reducida y apta
+desde `afterSeq=0` o usar el transcript. Un evento `transcriptReset` significa que
+Pocket revirtió la sesión; descarta el estado incremental y resincroniza. Los payloads
+binarios de medios/recursos se redactan y los textos largos se truncan en las respuestas
+de eventos. El transcript es una proyección reducida y apta
 para máquinas del texto de usuario/asistente, pensamientos, estado de herramientas,
 salida de comandos, ubicaciones y diffs. Ambos endpoints requieren que la sesión esté
 abierta en Pocket.
