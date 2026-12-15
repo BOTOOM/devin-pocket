@@ -484,7 +484,8 @@ open in Pocket.
 Machine session responses include `currentMode` and the offered `modes`. Mode control is
 limited by the server-side API & MCP policy in Settings. By default agents may create
 sessions but may not change modes; enabling mode changes allows only the mode ids selected
-there (`smart` initially, never `bypass` unless explicitly enabled). If creation with a
+there (`smart` initially, never `bypass` unless explicitly enabled). This policy only
+limits machine clients; the normal Pocket UI can still use every mode offered by the agent. If creation with a
 mode fails, Pocket removes the newly created empty session instead of leaving it in the
 wrong mode.
 Because that cleanup needs agent session-delete support, older agents can instead create the

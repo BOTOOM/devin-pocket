@@ -476,7 +476,8 @@ Las respuestas de sesiones de máquina incluyen `currentMode` y los `modes` ofre
 control de modos está limitado por la política de API y MCP en Configuración. Por defecto
 los agentes pueden crear sesiones, pero no cambiar modos; al habilitar el cambio solo se
 permiten los ids seleccionados allí (`smart` inicialmente, nunca `bypass` salvo que lo
-habilites explícitamente). Si la creación con un modo falla, Pocket elimina la sesión vacía
+habilites explícitamente). Esta política solo limita a clientes de máquina; la UI normal de Pocket
+puede usar cualquier modo ofrecido por el agente. Si la creación con un modo falla, Pocket elimina la sesión vacía
 recién creada en vez de dejarla en un modo incorrecto. Como esa limpieza necesita soporte de
 borrado de sesiones en el agente, con agentes antiguos puedes crear primero la sesión y luego
 llamar el endpoint de modo.

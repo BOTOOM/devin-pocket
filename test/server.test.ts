@@ -511,6 +511,43 @@ describe('devin-pocket server', () => {
     }
   });
 
+  it('does not limit UI websocket mode changes with the machine policy', async () => {
+    const c = wsClient(h.port);
+    let sessionId: string | undefined;
+    try {
+      const hello = await c.waitFor((m) => m.type === 'hello');
+      if (hello.type !== 'hello') throw new Error('missing hello');
+      const original = hello.settings.machinePolicy;
+      c.send(
+        { type: 'machinePolicy.set', policy: { allowSetMode: false, allowedModes: [] } },
+        'policy-ui-off',
+      );
+      await c.waitFor((m) => m.type === 'ack' && m.id === 'policy-ui-off');
+
+      c.send({ type: 'session.new', cwd: process.cwd() }, 'ui-policy-session');
+      const created = await c.waitFor((m) => m.type === 'ack' && m.id === 'ui-policy-session');
+      if (created.type !== 'ack' || !created.ok) throw new Error('session create failed');
+      sessionId = (created.result as SessionState).sessionId;
+
+      c.send({ type: 'mode.set', sessionId, modeId: 'bypass' }, 'ui-bypass');
+      expect(await c.waitFor((m) => m.type === 'ack' && m.id === 'ui-bypass')).toMatchObject({
+        type: 'ack',
+        ok: true,
+      });
+      expect(h.sessions.openStates().find((s) => s.sessionId === sessionId)?.currentMode).toBe(
+        'bypass',
+      );
+
+      c.send({ type: 'mode.set', sessionId, modeId: 'normal' }, 'ui-normal');
+      await c.waitFor((m) => m.type === 'ack' && m.id === 'ui-normal');
+      c.send({ type: 'machinePolicy.set', policy: original }, 'policy-ui-restore');
+      await c.waitFor((m) => m.type === 'ack' && m.id === 'policy-ui-restore');
+    } finally {
+      if (sessionId) c.send({ type: 'session.close', sessionId }, 'ui-policy-close');
+      c.ws.close();
+    }
+  });
+
   it.each([
     { name: 'a 2 MiB image', sizes: [2 * 1024 * 1024] },
     { name: 'two 10 MiB images in one prompt', sizes: [10 * 1024 * 1024, 10 * 1024 * 1024] },

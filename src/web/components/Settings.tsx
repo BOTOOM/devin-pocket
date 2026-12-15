@@ -160,13 +160,8 @@ function MachinePolicyCard() {
   for (const state of open.values()) {
     for (const mode of state.modes) labels.set(mode.id, mode.name);
   }
-  const choices = [
-    ...new Set([
-      ...COMMON_MACHINE_MODES,
-      ...policy.allowedModes,
-      ...[...open.values()].flatMap((state) => state.modes.map((mode) => mode.id)),
-    ]),
-  ];
+  const sessionModes = [...open.values()].flatMap((state) => state.modes.map((mode) => mode.id));
+  const choices = [...new Set([...COMMON_MACHINE_MODES, ...sessionModes, ...policy.allowedModes])];
   const update = (patch: Partial<MachinePolicy>) => {
     void send({ type: 'machinePolicy.set', policy: patch }).catch(() => {});
   };
@@ -212,22 +207,60 @@ function MachinePolicyCard() {
               {t('settings.machineApi.allowedModes.hint')}
             </p>
           </div>
-          <ToggleGroup
-            type="multiple"
-            className="flex-wrap gap-1"
-            value={policy.allowedModes}
-            onValueChange={(allowedModes) => update({ allowedModes })}
-          >
-            {choices.map((mode) => (
-              <ToggleGroupItem
-                key={mode}
-                value={mode}
-                className={mode === 'bypass' ? 'border-warning/60 text-warning' : ''}
-              >
-                {labels.get(mode) ?? mode}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <div className="space-y-1">
+            {choices.map((mode) => {
+              const allowed = policy.allowedModes.includes(mode);
+              const label = labels.get(mode);
+              return (
+                <div
+                  key={mode}
+                  className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`font-mono text-sm font-medium ${mode === 'bypass' ? 'text-warning' : ''}`}
+                      >
+                        {mode}
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={
+                          allowed
+                            ? 'border-success/40 bg-success/10 text-success'
+                            : 'text-muted-foreground'
+                        }
+                      >
+                        {t(
+                          allowed
+                            ? 'settings.machineApi.modeAllowed'
+                            : 'settings.machineApi.modeBlocked',
+                        )}
+                      </Badge>
+                    </div>
+                    {label && label !== mode && (
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{label}</p>
+                    )}
+                  </div>
+                  <Switch
+                    checked={allowed}
+                    aria-label={`${mode}: ${t(
+                      allowed
+                        ? 'settings.machineApi.modeAllowed'
+                        : 'settings.machineApi.modeBlocked',
+                    )}`}
+                    onCheckedChange={(checked) =>
+                      update({
+                        allowedModes: checked
+                          ? [...new Set([...policy.allowedModes, mode])]
+                          : policy.allowedModes.filter((allowedMode) => allowedMode !== mode),
+                      })
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       </CardContent>
     </Card>
