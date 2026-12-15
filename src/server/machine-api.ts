@@ -229,9 +229,9 @@ export class MachineApi {
     this.json(res, { error: { code: e.code, message: e.message } }, e.status);
   }
 
-  private authenticate(req: http.IncomingMessage): MachineAgent {
+  private authenticate(req: http.IncomingMessage, touch = true): MachineAgent {
     const token = req.headers.authorization?.match(/^Bearer (dpa_[\w-]{43})$/)?.[1];
-    const agent = this.deps.agentAuth.authenticate(token);
+    const agent = this.deps.agentAuth.authenticate(token, touch);
     if (!agent)
       throw new MachineApiError(401, 'unauthorized', 'valid machine bearer token required');
     return agent;
@@ -241,6 +241,12 @@ export class MachineApi {
     if (!agent.scopes.includes(scope)) {
       throw new MachineApiError(403, 'missing_scope', `missing required scope: ${scope}`);
     }
+  }
+
+  private reauthenticate(req: http.IncomingMessage, scope: MachineApiScope): MachineAgent {
+    const agent = this.authenticate(req, false);
+    this.requireScope(agent, scope);
+    return agent;
   }
 
   async handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
@@ -271,6 +277,7 @@ export class MachineApi {
       if (resource === 'sessions' && !id && req.method === 'POST') {
         this.requireScope(agent, 'sessions:write');
         const body = CreateSession.parse(await jsonBody(req));
+        this.reauthenticate(req, 'sessions:write');
         const state = await this.deps.sessions.create(body.cwd);
         this.json(res, { session: publicSession(state) }, 201);
         return;
@@ -289,6 +296,7 @@ export class MachineApi {
       if (resource === 'sessions' && id && action === 'open' && req.method === 'POST') {
         this.requireScope(agent, 'sessions:write');
         const body = CreateSession.parse(await jsonBody(req));
+        this.reauthenticate(req, 'sessions:write');
         const state = await this.deps.sessions.open(id, body.cwd);
         this.json(res, { session: publicSession(state) });
         return;
@@ -297,8 +305,9 @@ export class MachineApi {
       if (resource === 'sessions' && id && action === 'prompts' && req.method === 'POST') {
         this.requireScope(agent, 'prompts:write');
         const body = PromptBody.parse(await jsonBody(req));
+        const currentAgent = this.reauthenticate(req, 'prompts:write');
         const result = this.runs.start({
-          agent,
+          agent: currentAgent,
           sessionId: id,
           text: body.text,
           ...(body.clientRequestId ? { clientRequestId: body.clientRequestId } : {}),
@@ -310,6 +319,7 @@ export class MachineApi {
       if (resource === 'sessions' && id && action === 'cancel' && req.method === 'POST') {
         this.requireScope(agent, 'sessions:write');
         EmptyBody.parse(await jsonBody(req));
+        this.reauthenticate(req, 'sessions:write');
         await this.deps.sessions.cancel(id);
         this.json(res, { ok: true, run: this.runs.activeForSession(id) }, 202);
         return;
