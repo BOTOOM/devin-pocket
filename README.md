@@ -455,7 +455,7 @@ curl "$POCKET/api/v1/runs/$RUN" -H "Authorization: Bearer $TOKEN"
 Prompt submission returns `202` and a run id because a Devin turn may take minutes.
 `clientRequestId` is an in-memory idempotency key: retrying the same value returns
 the original run instead of duplicating the prompt. Run states are `running`,
-`awaitingPermission`, `done`, `cancelled` or `error`. Runs are not persisted across
+`awaitingPermission`, `awaitingInput`, `done`, `cancelled` or `error`. Runs are not persisted across
 a Pocket restart. A busy session rejects a second machine prompt with
 `409 session_busy`; wait for the active run or cancel it.
 

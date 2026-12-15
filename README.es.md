@@ -444,7 +444,7 @@ curl "$POCKET/api/v1/runs/$RUN" -H "Authorization: Bearer $TOKEN"
 Enviar un prompt responde `202` con un id de run porque un turno de Devin puede tardar
 minutos. `clientRequestId` es una clave de idempotencia en memoria: reintentar el mismo
 valor devuelve el run original en vez de duplicar el prompt. Los estados son `running`,
-`awaitingPermission`, `done`, `cancelled` o `error`. Los runs no sobreviven un reinicio
+`awaitingPermission`, `awaitingInput`, `done`, `cancelled` o `error`. Los runs no sobreviven un reinicio
 de Pocket. Una sesión ocupada rechaza un segundo prompt de máquina con
 `409 session_busy`; espera el run activo o cancélalo.
 

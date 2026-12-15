@@ -22,7 +22,13 @@ export interface MachineSession {
   error?: string;
 }
 
-export type MachineRunStatus = 'running' | 'awaitingPermission' | 'done' | 'cancelled' | 'error';
+export type MachineRunStatus =
+  | 'running'
+  | 'awaitingPermission'
+  | 'awaitingInput'
+  | 'done'
+  | 'cancelled'
+  | 'error';
 
 export interface MachineRun {
   id: string;

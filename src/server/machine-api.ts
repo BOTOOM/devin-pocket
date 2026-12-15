@@ -6,7 +6,7 @@ import type {
   MachineRun,
   MachineSession,
 } from '../shared/machine-api.js';
-import type { ServerMessage, SessionState, SessionSummary } from '../shared/protocol.js';
+import type { ServerMessage, SessionEvent, SessionState, SessionSummary } from '../shared/protocol.js';
 import type { AgentAuthStore } from './agent-auth.js';
 import type { SessionManager } from './sessions.js';
 
@@ -51,6 +51,10 @@ async function jsonBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
+function machineEvent(event: SessionEvent): SessionEvent {
+  return event.type === 'childEvent' ? machineEvent(event.event) : event;
+}
+
 function publicSession(state: SessionState | undefined, summary?: SessionSummary): MachineSession {
   return {
     sessionId: state?.sessionId ?? summary?.sessionId ?? '',
@@ -70,6 +74,7 @@ class MachineRunManager {
   private activeBySession = new Map<string, string>();
   private idempotency = new Map<string, string>();
   private idempotencyByRun = new Map<string, string>();
+  private humanRequests = new Map<string, Map<string, 'permission' | 'input'>>();
   private unsubscribe: () => void;
 
   constructor(private sessions: SessionManager) {
@@ -89,6 +94,7 @@ class MachineRunManager {
     });
     if (this.activeBySession.get(run.sessionId) === run.id)
       this.activeBySession.delete(run.sessionId);
+    this.humanRequests.delete(run.id);
   }
 
   private onServerMessage(message: ServerMessage): void {
@@ -97,17 +103,40 @@ class MachineRunManager {
     if (!runId) return;
     const run = this.runs.get(runId);
     if (!run) return;
-    if (message.event.type === 'permissionRequested') {
+    const event = machineEvent(message.event);
+    if (event.type === 'permissionRequested') {
+      let pending = this.humanRequests.get(run.id);
+      if (!pending) {
+        pending = new Map();
+        this.humanRequests.set(run.id, pending);
+      }
+      pending.set(event.request.requestId, 'permission');
       run.status = 'awaitingPermission';
       run.updatedAt = Date.now();
-    } else if (message.event.type === 'permissionResolved' && run.status === 'awaitingPermission') {
-      run.status = 'running';
+    } else if (event.type === 'elicitationRequested') {
+      let pending = this.humanRequests.get(run.id);
+      if (!pending) {
+        pending = new Map();
+        this.humanRequests.set(run.id, pending);
+      }
+      pending.set(event.request.requestId, 'input');
+      run.status = 'awaitingInput';
       run.updatedAt = Date.now();
-    } else if (message.event.type === 'error') {
-      run.error = message.event.message ?? 'unknown error';
+    } else if (event.type === 'permissionResolved' || event.type === 'elicitationResolved') {
+      const pending = this.humanRequests.get(run.id);
+      pending?.delete(event.requestId);
+      if (
+        !pending?.size &&
+        (run.status === 'awaitingPermission' || run.status === 'awaitingInput')
+      ) {
+        run.status = 'running';
+        run.updatedAt = Date.now();
+      }
+    } else if (event.type === 'error') {
+      run.error = event.message ?? 'unknown error';
       run.updatedAt = Date.now();
-    } else if (message.event.type === 'turnEnded') {
-      const stopReason = message.event.stopReason;
+    } else if (event.type === 'turnEnded') {
+      const stopReason = event.stopReason;
       this.finish(
         run,
         stopReason === 'cancelled' ? 'cancelled' : stopReason === 'error' ? 'error' : 'done',
