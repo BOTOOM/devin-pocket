@@ -384,11 +384,15 @@ it('keeps machine event cursors monotonic across close and reopen', async () => 
   ).json()) as MachineEventsResponse;
   expect(after.latestSeq).toBeGreaterThan(before.latestSeq);
   expect(after.events.every((entry) => entry.seq > before.latestSeq)).toBe(true);
-  expect(
-    after.events.some(
-      (entry) => entry.event.type === 'transcriptReset' && entry.event.reason === 'reload',
-    ),
-  ).toBe(true);
+  const resetIndex = after.events.findIndex(
+    (entry) => entry.event.type === 'transcriptReset' && entry.event.reason === 'reload',
+  );
+  const loadingDoneIndex = after.events.findLastIndex(
+    (entry) => entry.event.type === 'loading' && entry.event.loading === false,
+  );
+  expect(resetIndex).toBeGreaterThanOrEqual(0);
+  expect(loadingDoneIndex).toBeGreaterThanOrEqual(0);
+  expect(resetIndex).toBeGreaterThan(loadingDoneIndex);
 });
 
 it('redacts binary event payloads without dropping textual data fields', async () => {

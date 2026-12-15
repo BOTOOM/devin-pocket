@@ -525,9 +525,6 @@ export class SessionManager {
       (!needsReplay || !caps.loadSession);
     const replayBase =
       mode === 'rewind' ? { ...initialSessionState(sessionId, cwd), title: state.title } : state;
-    if (!warm && continuedAfterClose) {
-      this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'reload' });
-    }
     if (!warm) this.emitEvent(sessionId, { type: 'loading', loading: true });
     const stat = {
       updates: 0,
@@ -618,6 +615,9 @@ export class SessionManager {
           if (current) this.emit({ type: 'session.snapshot', state: current });
         }
       }
+    }
+    if (!warm && continuedAfterClose && opened) {
+      this.emitEvent(sessionId, { type: 'transcriptReset', reason: 'reload' });
     }
     const attached = this.sessions.get(sessionId)!;
     if (warm) this.emit({ type: 'session.snapshot', state: attached });
