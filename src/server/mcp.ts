@@ -129,7 +129,9 @@ export class PocketMcpServer {
             run.status === 'awaitingInput') &&
           Date.now() < deadline
         ) {
-          await sleep(500);
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          await sleep(Math.min(500, remaining));
           run = api.getRun(runId);
         }
         return result({ run });

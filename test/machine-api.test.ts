@@ -311,6 +311,44 @@ it('rejects MCP tool calls after the machine token is revoked', async () => {
   await client.close();
 });
 
+it('caps MCP wait polling at the requested timeout', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  const token = created.token;
+  const sessionResponse = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  const { session } = (await sessionResponse.json()) as { session: { sessionId: string } };
+  const slow = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: { text: 'QUEUE_HOLD' },
+  });
+  const { run } = (await slow.json()) as { run: MachineRun };
+
+  const client = new Client({ name: 'machine-api-test', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  await client.connect(transport);
+  const startedAt = Date.now();
+  const waitedResult = await client.callTool({
+    name: 'pocket_wait_run',
+    arguments: { runId: run.id, timeoutMs: 50 },
+  });
+  const elapsed = Date.now() - startedAt;
+  const waited = waitedResult.structuredContent as { run: MachineRun };
+  expect(waited.run.status).toBe('running');
+  expect(elapsed).toBeLessThan(450);
+  await client.close();
+  await api(`/api/v1/sessions/${session.sessionId}/cancel`, {
+    method: 'POST',
+    token,
+    body: {},
+  });
+});
+
 it('rejects a second machine prompt while the session is busy and accepts cancellation', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
   const token = created.token;
