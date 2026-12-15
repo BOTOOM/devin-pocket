@@ -16,11 +16,11 @@ import type {
   TranscriptItem,
 } from '../shared/protocol.js';
 import type { AgentAuthStore } from './agent-auth.js';
+import { sanitizeMachineEvent, truncateMachineString } from './machine-events.js';
 import type { SessionManager } from './sessions.js';
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_RUNS = 200;
-const MAX_EVENT_STRING = 20_000;
 
 export class MachineApiError extends Error {
   constructor(
@@ -62,45 +62,6 @@ async function jsonBody(req: http.IncomingMessage): Promise<unknown> {
 
 function machineEvent(event: SessionEvent): SessionEvent {
   return event.type === 'childEvent' ? machineEvent(event.event) : event;
-}
-
-function truncateMachineString(value: string): string {
-  if (value.length <= MAX_EVENT_STRING) return value;
-  return `${value.slice(0, MAX_EVENT_STRING)}… [truncated ${value.length - MAX_EVENT_STRING} chars]`;
-}
-
-function sanitizeMachineValue(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return truncateMachineString(value);
-  if (Array.isArray(value)) return value.map((item) => sanitizeMachineValue(item, depth + 1));
-  if (!value || typeof value !== 'object') return value;
-  if (depth > 10) return '[truncated]';
-  const source = value as Record<string, unknown>;
-  const copy: Record<string, unknown> = {};
-  let redactedBytes = 0;
-  for (const [key, entry] of Object.entries(source)) {
-    const mediaData = key === 'data' && (source.type === 'image' || source.type === 'audio');
-    const resourceBlob = key === 'blob' && typeof source.uri === 'string';
-    if ((mediaData || resourceBlob) && typeof entry === 'string') {
-      redactedBytes += entry.length;
-      copy[key] = '';
-    } else {
-      copy[key] = sanitizeMachineValue(entry, depth + 1);
-    }
-  }
-  if (redactedBytes) {
-    const meta =
-      copy._meta && typeof copy._meta === 'object' ? (copy._meta as Record<string, unknown>) : {};
-    copy._meta = {
-      ...meta,
-      'devin-pocket/redactedPayload': true,
-      'devin-pocket/redactedPayloadLength': redactedBytes,
-    };
-  }
-  return copy;
-}
-
-function sanitizeMachineEvent(event: SessionEvent): SessionEvent {
-  return sanitizeMachineValue(event) as SessionEvent;
 }
 
 function publicSession(state: SessionState | undefined, summary?: SessionSummary): MachineSession {

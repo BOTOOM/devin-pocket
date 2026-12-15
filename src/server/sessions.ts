@@ -29,6 +29,7 @@ import type { AgentProcess } from './acp/agent.js';
 import { normalizeUpdate, userMessageIdOf } from './acp/normalize.js';
 import type { StepTarget } from './acp/steps.js';
 import type { Logger } from './log.js';
+import { sanitizeMachineEvent } from './machine-events.js';
 import { titlesFile } from './paths.js';
 import { validateCwd } from './workspace.js';
 
@@ -196,7 +197,7 @@ export class SessionManager {
     const next = applyEvent(s, event);
     this.sessions.set(root, next);
     const log = this.eventLog.get(root) ?? [];
-    log.push({ seq: next.seq, event, at: Date.now() });
+    log.push({ seq: next.seq, event: sanitizeMachineEvent(event), at: Date.now() });
     if (log.length > EVENT_LOG_LIMIT) log.splice(0, log.length - EVENT_LOG_LIMIT);
     this.eventLog.set(root, log);
     // During a session/load replay thousands of updates would each become a WS
