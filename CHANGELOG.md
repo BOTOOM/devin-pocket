@@ -1,3 +1,26 @@
+## [0.19.0](https://github.com/BOTOOM/devin-pocket/compare/v0.18.0...v0.19.0) (2026-12-15)
+
+### Features
+
+* add machine API v1 core ([96ae686](https://github.com/BOTOOM/devin-pocket/commit/96ae686fa0d84e6b2630e3f1b8c163357dcb6865))
+
+### Bug Fixes
+
+* discard provisional state when session open fails ([8eb4a76](https://github.com/BOTOOM/devin-pocket/commit/8eb4a76ea603765bcfb3a9eb72361c0a3e767101))
+* expose machine runs waiting for human input ([b4ccd5c](https://github.com/BOTOOM/devin-pocket/commit/b4ccd5c3022fe40cf48e1d920f0f41a26315a60f))
+* keep full session inventory during searches ([e21c166](https://github.com/BOTOOM/devin-pocket/commit/e21c16622f709c7e0ad927342d5ee0f2b6869e17))
+* keep machine auth available when seen-at persistence fails ([876ee18](https://github.com/BOTOOM/devin-pocket/commit/876ee18a33ca9948709437847b7ace3cd2fe6b74))
+* keep searched lists out of session inventory ([bdef432](https://github.com/BOTOOM/devin-pocket/commit/bdef43247185d68f4c56ffd5e69a63d5609ba807))
+* keep subagent sessions read-only for machines ([bd5c6a6](https://github.com/BOTOOM/devin-pocket/commit/bd5c6a68d0d3f2a5e93e45e09b30cd8ad66abbb5))
+* limit machine cwd validation to machine opens ([bef41da](https://github.com/BOTOOM/devin-pocket/commit/bef41daff669c792275e8ae1cc6588841d5e9cd8))
+* no pisar filtros web al refrescar machine ([0a27b19](https://github.com/BOTOOM/devin-pocket/commit/0a27b19a17153b824fe23501b61c356b2662a831))
+* preservar errores estructurados de API v1 ([3a1abb0](https://github.com/BOTOOM/devin-pocket/commit/3a1abb06379d66f6c67ce9929843576c8413d7c0))
+* preserve idempotent machine run records ([9073619](https://github.com/BOTOOM/devin-pocket/commit/9073619c3d590422c62202f7e9bf3a4d113c890f))
+* recheck machine credentials before dispatching writes ([44a09c0](https://github.com/BOTOOM/devin-pocket/commit/44a09c0492d0601c297b8aaa6a53e6c42c32a463))
+* refrescar inventario en listado machine ([6e75a02](https://github.com/BOTOOM/devin-pocket/commit/6e75a0265b736271889b86c4024c327dfd737f7a))
+* resolver formularios al cancelar turnos machine ([33c4e16](https://github.com/BOTOOM/devin-pocket/commit/33c4e16ddf1384ab057a701258aba722819af07a))
+* validate workspace folders when opening sessions ([b851d79](https://github.com/BOTOOM/devin-pocket/commit/b851d7953ed4147acf565de8bda379a622e0dad2))
+
 ## [0.18.0](https://github.com/BOTOOM/devin-pocket/compare/v0.17.0...v0.18.0) (2026-12-06)
 
 ### Features
