@@ -163,6 +163,10 @@ export class SessionManager {
     });
   }
 
+  validateWorkspaceCwd(cwd: string): string {
+    return validateCwd(cwd, this.workspaces);
+  }
+
   private cancelPendingRequests(matches: (sessionId: string) => boolean): void {
     for (const [id, p] of this.permissions) {
       if (matches(p.sessionId)) this.respondPermission(id, { kind: 'cancelled' });
@@ -472,8 +476,7 @@ export class SessionManager {
     // a second loadSession would replay the whole history into the same state.
     const pending = this.opening.get(sessionId);
     if (pending) return pending;
-    const validCwd = validateCwd(cwd, this.workspaces);
-    const p = this.doOpen(sessionId, validCwd, mode);
+    const p = this.doOpen(sessionId, cwd, mode);
     this.opening.set(sessionId, p);
     const clear = () => this.opening.delete(sessionId);
     p.then(clear, clear);

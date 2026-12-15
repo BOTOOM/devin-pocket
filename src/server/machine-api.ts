@@ -339,7 +339,10 @@ export class MachineApi {
         this.requireRootSession(id);
         const body = CreateSession.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
-        const state = await this.deps.sessions.open(id, body.cwd);
+        const state = await this.deps.sessions.open(
+          id,
+          this.deps.sessions.validateWorkspaceCwd(body.cwd),
+        );
         this.json(res, { session: publicSession(state) });
         return;
       }
