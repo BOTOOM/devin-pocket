@@ -453,6 +453,7 @@ export class MachineApi {
     try {
       const created = await this.deps.sessions.createWithMode(cwd, mode, (state) => {
         createdId = state.sessionId;
+        this.requireModePolicy(mode);
         this.requireOfferedMode(state, mode);
       });
       return publicSession(created);

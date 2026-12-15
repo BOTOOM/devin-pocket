@@ -349,6 +349,47 @@ it('blocks prompts while an initial mode is still being applied', async () => {
   }
 });
 
+it('rechecks the mode policy after creating the session and cleans up', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const beforeResponse = await api('/api/v1/sessions', { token: created.token });
+  const before = ((await beforeResponse.json()) as { sessions: unknown[] }).sessions.length;
+
+  let releaseCreate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseCreate = resolve;
+  });
+  const originalNewSession = agent.newSession.bind(agent);
+  const newSession = vi.spyOn(agent, 'newSession').mockImplementation(async (cwd: string) => {
+    await gate;
+    return originalNewSession(cwd);
+  });
+
+  try {
+    const createResponse = api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    for (let i = 0; i < 100 && newSession.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(newSession).toHaveBeenCalled();
+    updateMachinePolicy({ allowSetMode: false });
+    releaseCreate();
+
+    const response = await createResponse;
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'machine_mode_disabled' } });
+    const listedResponse = await api('/api/v1/sessions', { token: created.token });
+    const listed = ((await listedResponse.json()) as { sessions: unknown[] }).sessions.length;
+    expect(listed).toBe(before);
+  } finally {
+    releaseCreate();
+    newSession.mockRestore();
+  }
+});
+
 it('rejects initial modes when the agent cannot clean up a failed create', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write']);
   updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
