@@ -199,6 +199,7 @@ navegador si lo admite; el equipo debe seguir encendido.
 | `doctor` | Revisa runtime, CLI/auth/ACP, rutas, puertos y permisos. |
 | `models` | Actualiza y muestra diagnóstico de modelos/precios. |
 | `open` | Abre `http://127.0.0.1:PORT`, incluso con otro host configurado. |
+| `agents` | Crea, lista y revoca credenciales con scopes para la API de máquina. |
 | `version` | Muestra la versión instalada. |
 | `help` | Muestra uso. |
 
@@ -391,6 +392,66 @@ público; usa un túnel/proxy HTTPS con control de acceso. HTTP en la LAN puede 
 códigos/cookies a observadores y perder funciones de contexto seguro/PWA. Solo se
 confía en HTTPS reenviado desde un socket loopback. Revisa permisos y reportes/registros
 antes de compartir: contienen rutas e información del proyecto.
+
+## API de máquina para otros agentes
+
+Pocket puede actuar como una pequeña puerta de enlace para otro programa o agente de IA:
+
+`agente remoto → túnel HTTPS → Pocket /api/v1 → ACP → Devin`
+
+Los clientes de máquina no usan cookies de emparejamiento del navegador ni una API key
+de Devin. Crea una credencial separada con alcances en el host mientras Pocket corre:
+
+```sh
+devin-pocket agents create \
+  --name mi-agente-remoto \
+  --scopes sessions:read,sessions:write,prompts:write
+devin-pocket agents list
+devin-pocket agents revoke <id>
+```
+
+El token `dpa_...` se muestra solo una vez; en disco se guarda únicamente su hash
+SHA-256. Los scopes son `sessions:read` (listar/leer sesiones y runs),
+`sessions:write` (crear/abrir/cancelar) y `prompts:write` (enviar prompts). Usa
+`Authorization: Bearer dpa_...` en cada solicitud `/api/v1`.
+
+Endpoints principales:
+
+| Endpoint | Comportamiento |
+| --- | --- |
+| `GET /api/v1/sessions` | lista sesiones conocidas/abiertas |
+| `POST /api/v1/sessions` | crea sesión con `{"cwd":"..."}` |
+| `GET /api/v1/sessions/:id` | lee estado de sesión |
+| `POST /api/v1/sessions/:id/open` | adjunta/carga con `{"cwd":"..."}` |
+| `POST /api/v1/sessions/:id/prompts` | inicia un prompt de texto asíncrono |
+| `GET /api/v1/runs/:runId` | consulta estado del run |
+| `POST /api/v1/sessions/:id/cancel` | cancela el turno activo |
+
+Ejemplo:
+
+```sh
+curl -X POST "$POCKET/api/v1/sessions" \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"cwd":"/home/me/project"}'
+
+curl -X POST "$POCKET/api/v1/sessions/$SESSION/prompts" \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"text":"Resume este repositorio","clientRequestId":"run-42"}'
+
+curl "$POCKET/api/v1/runs/$RUN" -H "Authorization: Bearer $TOKEN"
+```
+
+Enviar un prompt responde `202` con un id de run porque un turno de Devin puede tardar
+minutos. `clientRequestId` es una clave de idempotencia en memoria: reintentar el mismo
+valor devuelve el run original en vez de duplicar el prompt. Los estados son `running`,
+`awaitingPermission`, `done`, `cancelled` o `error`. Los runs no sobreviven un reinicio
+de Pocket. Una sesión ocupada rechaza un segundo prompt de máquina con
+`409 session_busy`; espera el run activo o cancélalo.
+
+La API de máquina exige credencial incluso en loopback, pero sigue sin ser una API para
+exponer directamente a internet. Publícala únicamente mediante tu túnel HTTPS con
+control de acceso. Las solicitudes de permiso no se autoaprueban: cuando un run entra en
+`awaitingPermission`, aprueba o rechaza desde la interfaz normal de Pocket.
 
 ## Diagnóstico y preguntas frecuentes
 

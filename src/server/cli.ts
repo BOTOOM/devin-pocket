@@ -5,7 +5,15 @@ import path from 'node:path';
 import type { AgentStatus, BillingInfo } from '../shared/protocol.js';
 import { AgentProcess } from './acp/agent.js';
 import { type Args, parseArgs, serializeArgs } from './args.js';
-import { adminRequest, listDevices, pairing, printPairing, runningServerUrl } from './auth-cli.js';
+import {
+  adminRequest,
+  createAgent,
+  listAgents,
+  listDevices,
+  pairing,
+  printPairing,
+  runningServerUrl,
+} from './auth-cli.js';
 import { getCatalog, loadCatalog } from './catalog.js';
 import { doctorReport } from './doctor.js';
 import { PocketServer } from './http.js';
@@ -325,6 +333,23 @@ switch (args.cmd) {
     }
     break;
   }
+  case 'agents': {
+    try {
+      const action = args.agentAction ?? 'list';
+      if (action === 'create') await createAgent(args);
+      else if (action === 'revoke') {
+        if (!args.agentId) throw new Error('revoke requiere un id / revoke requires an id');
+        await adminRequest(`/api/auth/agents/${encodeURIComponent(args.agentId)}`, 'DELETE', args);
+        process.stdout.write('Agente revocado / Agent revoked\n');
+      } else await listAgents(args);
+    } catch (error) {
+      process.stderr.write(
+        `No se pudo gestionar agentes / Could not manage agents: ${(error as Error).message}\n`,
+      );
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'update': {
     const packageDir = runningPackageDir();
     let startArgs = ['start'];
@@ -539,6 +564,7 @@ Uso / Usage:
   devin-pocket update [--check] [--version X] [--yes]
   devin-pocket pair [--qr=ascii] [--port N]
   devin-pocket devices [revoke <id|all>]
+  devin-pocket agents [list] | agents create --name N [--scopes a,b] | agents revoke <id>
 
 Sin comando = start · No command = start
 `,

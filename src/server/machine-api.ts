@@ -1,0 +1,357 @@
+import type http from 'node:http';
+import { z } from 'zod';
+import type {
+  MachineAgent,
+  MachineApiScope,
+  MachineRun,
+  MachineSession,
+} from '../shared/machine-api.js';
+import type { ServerMessage, SessionState, SessionSummary } from '../shared/protocol.js';
+import type { AgentAuthStore } from './agent-auth.js';
+import type { SessionManager } from './sessions.js';
+
+const MAX_JSON_BYTES = 64 * 1024;
+const MAX_RUNS = 200;
+
+export class MachineApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function jsonBody(req: http.IncomingMessage): Promise<unknown> {
+  if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+    throw new MachineApiError(415, 'unsupported_media_type', 'application/json required');
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_JSON_BYTES) {
+        reject(new MachineApiError(413, 'request_too_large', 'request body is too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (size > MAX_JSON_BYTES) return;
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new MachineApiError(400, 'invalid_json', 'invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+    req.on('aborted', () => reject(new MachineApiError(400, 'aborted_request', 'aborted request')));
+  });
+}
+
+function publicSession(state: SessionState | undefined, summary?: SessionSummary): MachineSession {
+  return {
+    sessionId: state?.sessionId ?? summary?.sessionId ?? '',
+    cwd: state?.cwd ?? summary?.cwd ?? '',
+    title: state?.title ?? summary?.title,
+    turn: state?.turn ?? 'idle',
+    open: !!state,
+    loading: state?.loading ?? false,
+    seq: state?.seq ?? 0,
+    error: state?.error,
+  };
+}
+
+/** Tracks asynchronous machine prompts. Runs are intentionally in-memory. */
+class MachineRunManager {
+  private runs = new Map<string, MachineRun>();
+  private activeBySession = new Map<string, string>();
+  private idempotency = new Map<string, string>();
+  private idempotencyByRun = new Map<string, string>();
+  private unsubscribe: () => void;
+
+  constructor(private sessions: SessionManager) {
+    this.unsubscribe = sessions.onEvent((message) => this.onServerMessage(message));
+  }
+
+  close(): void {
+    this.unsubscribe();
+  }
+
+  private finish(run: MachineRun, status: MachineRun['status'], patch: Partial<MachineRun> = {}) {
+    if (run.status === 'done' || run.status === 'cancelled' || run.status === 'error') return;
+    Object.assign(run, patch, {
+      status,
+      updatedAt: Date.now(),
+      completedAt: Date.now(),
+    });
+    if (this.activeBySession.get(run.sessionId) === run.id)
+      this.activeBySession.delete(run.sessionId);
+  }
+
+  private onServerMessage(message: ServerMessage): void {
+    if (message.type !== 'session.event') return;
+    const runId = this.activeBySession.get(message.sessionId);
+    if (!runId) return;
+    const run = this.runs.get(runId);
+    if (!run) return;
+    if (message.event.type === 'permissionRequested') {
+      run.status = 'awaitingPermission';
+      run.updatedAt = Date.now();
+    } else if (message.event.type === 'permissionResolved' && run.status === 'awaitingPermission') {
+      run.status = 'running';
+      run.updatedAt = Date.now();
+    } else if (message.event.type === 'error') {
+      run.error = message.event.message ?? 'unknown error';
+      run.updatedAt = Date.now();
+    } else if (message.event.type === 'turnEnded') {
+      const stopReason = message.event.stopReason;
+      this.finish(
+        run,
+        stopReason === 'cancelled' ? 'cancelled' : stopReason === 'error' ? 'error' : 'done',
+        {
+          stopReason,
+        },
+      );
+    }
+  }
+
+  start(input: {
+    agent: MachineAgent;
+    sessionId: string;
+    text: string;
+    clientRequestId?: string;
+  }): { run: MachineRun; created: boolean } {
+    const idempotencyKey = input.clientRequestId
+      ? `${input.agent.id}:${input.sessionId}:${input.clientRequestId}`
+      : undefined;
+    const existingId = idempotencyKey ? this.idempotency.get(idempotencyKey) : undefined;
+    const existing = existingId ? this.runs.get(existingId) : undefined;
+    if (existing) return { run: { ...existing }, created: false };
+
+    const state = this.sessions.openStates().find((s) => s.sessionId === input.sessionId);
+    if (!state) throw new MachineApiError(404, 'session_not_open', 'session is not open');
+    if (state.loading)
+      throw new MachineApiError(409, 'session_loading', 'session is still loading');
+    if (state.turn !== 'idle' || this.activeBySession.has(input.sessionId)) {
+      throw new MachineApiError(409, 'session_busy', 'session is already working');
+    }
+
+    const run: MachineRun = {
+      id: crypto.randomUUID(),
+      sessionId: input.sessionId,
+      status: 'running',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
+    };
+    this.runs.set(run.id, run);
+    this.activeBySession.set(input.sessionId, run.id);
+    if (idempotencyKey) {
+      this.idempotency.set(idempotencyKey, run.id);
+      this.idempotencyByRun.set(run.id, idempotencyKey);
+    }
+    this.prune();
+
+    void this.sessions
+      .prompt(input.sessionId, [{ type: 'text', text: input.text }])
+      .then((result) => {
+        this.finish(run, result.stopReason === 'cancelled' ? 'cancelled' : 'done', {
+          stopReason: result.stopReason,
+        });
+      })
+      .catch((error) => {
+        this.finish(run, 'error', {
+          error: (error as Error).message,
+          stopReason: 'error',
+        });
+      });
+    return { run: { ...run }, created: true };
+  }
+
+  get(id: string): MachineRun | undefined {
+    const run = this.runs.get(id);
+    return run ? { ...run } : undefined;
+  }
+
+  activeForSession(sessionId: string): MachineRun | undefined {
+    const id = this.activeBySession.get(sessionId);
+    return id ? this.get(id) : undefined;
+  }
+
+  private prune(): void {
+    if (this.runs.size <= MAX_RUNS) return;
+    const completed = [...this.runs.values()]
+      .filter((run) => run.completedAt)
+      .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0));
+    for (const run of completed.slice(0, this.runs.size - MAX_RUNS)) {
+      this.runs.delete(run.id);
+      const key = this.idempotencyByRun.get(run.id);
+      if (key) this.idempotency.delete(key);
+      this.idempotencyByRun.delete(run.id);
+    }
+  }
+}
+
+const CreateSession = z.object({ cwd: z.string().min(1).max(4096) }).strict();
+const EmptyBody = z.object({}).strict();
+const PromptBody = z
+  .object({
+    text: z.string().min(1).max(20000),
+    clientRequestId: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+/** Small stable HTTP API for machine clients; independent from the UI websocket protocol. */
+export class MachineApi {
+  private runs: MachineRunManager;
+
+  constructor(private deps: { sessions: SessionManager; agentAuth: AgentAuthStore }) {
+    this.runs = new MachineRunManager(deps.sessions);
+  }
+
+  close(): void {
+    this.runs.close();
+  }
+
+  private json(res: http.ServerResponse, body: unknown, status = 200): void {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  }
+
+  private error(res: http.ServerResponse, error: unknown): void {
+    const e =
+      error instanceof MachineApiError
+        ? error
+        : new MachineApiError(500, 'internal_error', (error as Error).message);
+    this.json(res, { error: { code: e.code, message: e.message } }, e.status);
+  }
+
+  private authenticate(req: http.IncomingMessage): MachineAgent {
+    const token = req.headers.authorization?.match(/^Bearer (dpa_[\w-]{43})$/)?.[1];
+    const agent = this.deps.agentAuth.authenticate(token);
+    if (!agent)
+      throw new MachineApiError(401, 'unauthorized', 'valid machine bearer token required');
+    return agent;
+  }
+
+  private requireScope(agent: MachineAgent, scope: MachineApiScope): void {
+    if (!agent.scopes.includes(scope)) {
+      throw new MachineApiError(403, 'missing_scope', `missing required scope: ${scope}`);
+    }
+  }
+
+  async handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    try {
+      const agent = this.authenticate(req);
+      const parts = url.pathname.split('/').filter(Boolean).slice(2).map(decodeURIComponent);
+      const [resource, id, action] = parts;
+
+      if (resource === 'sessions' && !id && req.method === 'GET') {
+        this.requireScope(agent, 'sessions:read');
+        const open = this.deps.sessions.openStates();
+        const byId = new Map(
+          this.deps.sessions.summaries().map((summary) => [
+            summary.sessionId,
+            publicSession(
+              open.find((state) => state.sessionId === summary.sessionId),
+              summary,
+            ),
+          ]),
+        );
+        for (const state of open) {
+          if (!byId.has(state.sessionId)) byId.set(state.sessionId, publicSession(state));
+        }
+        this.json(res, { sessions: [...byId.values()] });
+        return;
+      }
+
+      if (resource === 'sessions' && !id && req.method === 'POST') {
+        this.requireScope(agent, 'sessions:write');
+        const body = CreateSession.parse(await jsonBody(req));
+        const state = await this.deps.sessions.create(body.cwd);
+        this.json(res, { session: publicSession(state) }, 201);
+        return;
+      }
+
+      if (resource === 'sessions' && id && !action && req.method === 'GET') {
+        this.requireScope(agent, 'sessions:read');
+        const state = this.deps.sessions.openStates().find((s) => s.sessionId === id);
+        const summary = this.deps.sessions.summaries().find((s) => s.sessionId === id);
+        if (!state && !summary)
+          throw new MachineApiError(404, 'session_not_found', 'session not found');
+        this.json(res, { session: publicSession(state, summary) });
+        return;
+      }
+
+      if (resource === 'sessions' && id && action === 'open' && req.method === 'POST') {
+        this.requireScope(agent, 'sessions:write');
+        const body = CreateSession.parse(await jsonBody(req));
+        const state = await this.deps.sessions.open(id, body.cwd);
+        this.json(res, { session: publicSession(state) });
+        return;
+      }
+
+      if (resource === 'sessions' && id && action === 'prompts' && req.method === 'POST') {
+        this.requireScope(agent, 'prompts:write');
+        const body = PromptBody.parse(await jsonBody(req));
+        const result = this.runs.start({
+          agent,
+          sessionId: id,
+          text: body.text,
+          ...(body.clientRequestId ? { clientRequestId: body.clientRequestId } : {}),
+        });
+        this.json(res, { run: result.run }, result.created ? 202 : 200);
+        return;
+      }
+
+      if (resource === 'sessions' && id && action === 'cancel' && req.method === 'POST') {
+        this.requireScope(agent, 'sessions:write');
+        EmptyBody.parse(await jsonBody(req));
+        await this.deps.sessions.cancel(id);
+        this.json(res, { ok: true, run: this.runs.activeForSession(id) }, 202);
+        return;
+      }
+
+      if (resource === 'runs' && id && !action && req.method === 'GET') {
+        this.requireScope(agent, 'sessions:read');
+        const run = this.runs.get(id);
+        if (!run) throw new MachineApiError(404, 'run_not_found', 'run not found');
+        this.json(res, { run });
+        return;
+      }
+
+      throw new MachineApiError(404, 'not_found', 'not found');
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        this.error(
+          res,
+          new MachineApiError(
+            400,
+            'invalid_request',
+            error.issues[0]?.message ?? 'invalid request',
+          ),
+        );
+        return;
+      }
+      if (!(error instanceof MachineApiError)) {
+        const message = (error as Error).message;
+        if (message === 'invalid_cwd') {
+          this.error(res, new MachineApiError(400, 'invalid_cwd', 'invalid or disallowed cwd'));
+          return;
+        }
+        if (/not logged in|not authenticated|unauthoriz|auth/i.test(message)) {
+          this.error(res, new MachineApiError(503, 'agent_unavailable', message));
+          return;
+        }
+        if (/locked|busy|not open|working|loading/i.test(message)) {
+          this.error(res, new MachineApiError(409, 'session_conflict', message));
+          return;
+        }
+      }
+      this.error(res, error);
+    }
+  }
+}

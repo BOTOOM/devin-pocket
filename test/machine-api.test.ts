@@ -1,0 +1,246 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { AgentProcess } from '../src/server/acp/agent.js';
+import { PocketServer } from '../src/server/http.js';
+import { Logger, StderrSink } from '../src/server/log.js';
+import { stateDir } from '../src/server/paths.js';
+import { SessionManager } from '../src/server/sessions.js';
+import type { AgentsResponse, CreateAgentResponse, MachineRun } from '../src/shared/machine-api.js';
+
+let root: string;
+let server: PocketServer;
+let agent: AgentProcess;
+let base: string;
+let admin: string;
+const cleanups: (() => Promise<void>)[] = [];
+
+const agentCommand = () =>
+  `"${process.execPath}" --import tsx "${path.join(import.meta.dirname, 'fake-agent.ts')}"`;
+
+async function boot() {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-machine-api-'));
+  process.env.XDG_STATE_HOME = root;
+  process.env.XDG_CONFIG_HOME = root;
+  process.env.XDG_CACHE_HOME = root;
+  process.env.FAKE_AGENT_AUTHED = '1';
+  process.env.FAKE_AGENT_FAST = '1';
+  const command = agentCommand();
+  const log = new Logger(path.join(root, 'server.log'));
+  let sessions!: SessionManager;
+  agent = new AgentProcess(
+    { command, cwd: process.cwd(), log, stderrLog: new StderrSink(path.join(root, 'agent.log')) },
+    {
+      onStatus: () => {},
+      onSessionNotification: (notification) => sessions.handleNotification(notification),
+      onTurnStats: (id, stats) => sessions.handleTurnStats(id, stats),
+      onBillingInfo: () => {},
+      onPermissionRequest: (id, request) => sessions.requestPermission(id, request),
+      onElicitation: (req) => sessions.requestElicitation(req),
+      onSessionsReopened: () => void sessions.reopenAll(),
+    },
+  );
+  sessions = new SessionManager(agent, [{ path: process.cwd(), name: 'repo' }], log);
+  server = new PocketServer({
+    agent,
+    sessions,
+    log,
+    dev: false,
+    config: {
+      host: '127.0.0.1',
+      port: 0,
+      agentCommand: command,
+      agentProcessModel: 'auto',
+      workspaces: [{ path: process.cwd(), name: 'repo' }],
+    },
+  });
+  await server.start();
+  agent.spawn();
+  base = `http://127.0.0.1:${server.port}`;
+  admin = fs.readFileSync(path.join(stateDir(), 'admin.token'), 'utf8').trim();
+  cleanups.push(async () => {
+    agent.dispose();
+    await server.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+}
+
+beforeEach(boot);
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+function api(
+  route: string,
+  options: { method?: string; token?: string; body?: unknown; admin?: boolean } = {},
+) {
+  return fetch(`${base}${route}`, {
+    method: options.method ?? 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      ...(options.admin ? { Authorization: `Bearer ${admin}` } : {}),
+    },
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+}
+
+async function createAgent(scopes: string[], name = `agent-${Math.random()}`) {
+  const response = await api('/api/auth/agents', {
+    method: 'POST',
+    admin: true,
+    body: { name, scopes },
+  });
+  expect(response.status).toBe(201);
+  return (await response.json()) as CreateAgentResponse;
+}
+
+async function waitRun(token: string, runId: string): Promise<MachineRun> {
+  for (let i = 0; i < 80; i++) {
+    const response = await api(`/api/v1/runs/${runId}`, { token });
+    expect(response.status).toBe(200);
+    const { run } = (await response.json()) as { run: MachineRun };
+    if (run.status !== 'running' && run.status !== 'awaitingPermission') return run;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('run did not finish');
+}
+
+it('creates, lists and revokes scoped machine agents through the local admin API', async () => {
+  const created = await createAgent(['sessions:read'], 'reader');
+  expect(created.token).toMatch(/^dpa_/);
+  expect(created.agent).toMatchObject({ name: 'reader', scopes: ['sessions:read'] });
+
+  const list = await api('/api/auth/agents', { admin: true });
+  const body = (await list.json()) as AgentsResponse;
+  expect(body.agents).toEqual([expect.objectContaining({ id: created.agent.id })]);
+  expect(JSON.stringify(body)).not.toContain(created.token);
+  expect(JSON.stringify(body)).not.toMatch(/tokenHash/);
+
+  const missingScope = await api('/api/v1/sessions', {
+    method: 'POST',
+    token: created.token,
+    body: { cwd: process.cwd() },
+  });
+  expect(missingScope.status).toBe(403);
+  expect((await api('/api/v1/sessions', { token: created.token })).status).toBe(200);
+
+  const revoked = await api(`/api/auth/agents/${created.agent.id}`, {
+    method: 'DELETE',
+    admin: true,
+    body: {},
+  });
+  expect(revoked.status).toBe(200);
+  expect((await api('/api/v1/sessions', { token: created.token })).status).toBe(401);
+});
+
+it('runs prompts asynchronously and returns the same run for an idempotent retry', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  const token = created.token;
+  expect((await api('/api/v1/sessions')).status).toBe(401);
+  expect((await api('/api/v1/sessions', { token: 'dpa_wrong' })).status).toBe(401);
+
+  const sessionResponse = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  expect(sessionResponse.status).toBe(201);
+  const { session } = (await sessionResponse.json()) as {
+    session: { sessionId: string; open: boolean };
+  };
+  expect(session.open).toBe(true);
+
+  const input = { text: 'STEP_FIXTURE machine api', clientRequestId: 'req-1' };
+  const first = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: input,
+  });
+  expect(first.status).toBe(202);
+  const { run } = (await first.json()) as { run: MachineRun };
+  expect(run).toMatchObject({ status: 'running', clientRequestId: 'req-1' });
+
+  const retry = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: input,
+  });
+  expect(retry.status).toBe(200);
+  expect(((await retry.json()) as { run: MachineRun }).run.id).toBe(run.id);
+
+  const finished = await waitRun(token, run.id);
+  expect(finished).toMatchObject({ status: 'done', stopReason: 'end_turn' });
+  expect(finished.completedAt).toBeGreaterThan(0);
+});
+
+it('rejects a second machine prompt while the session is busy and accepts cancellation', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  const token = created.token;
+  const sessionResponse = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  const { session } = (await sessionResponse.json()) as { session: { sessionId: string } };
+
+  const slow = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: { text: 'QUEUE_HOLD' },
+  });
+  expect(slow.status).toBe(202);
+  const { run } = (await slow.json()) as { run: MachineRun };
+
+  const busy = await api(`/api/v1/sessions/${session.sessionId}/prompts`, {
+    method: 'POST',
+    token,
+    body: { text: 'STEP_FIXTURE should not start' },
+  });
+  expect(busy.status).toBe(409);
+  expect(await busy.json()).toMatchObject({ error: { code: 'session_busy' } });
+
+  const cancel = await api(`/api/v1/sessions/${session.sessionId}/cancel`, {
+    method: 'POST',
+    token,
+    body: {},
+  });
+  expect(cancel.status).toBe(202);
+  const finished = await waitRun(token, run.id);
+  expect(finished.status).toBe('cancelled');
+});
+
+it('opens an existing agent session through the machine API', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  const token = created.token;
+  let existing: { sessionId: string } | undefined;
+  for (let i = 0; i < 30 && !existing; i++) {
+    const response = await api('/api/v1/sessions', { token });
+    const body = (await response.json()) as { sessions: { sessionId: string }[] };
+    existing = body.sessions.find((session) => session.sessionId === 'fake-session-middle');
+    if (!existing) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(existing).toBeTruthy();
+
+  const opened = await api(`/api/v1/sessions/${existing?.sessionId}/open`, {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  expect(opened.status).toBe(200);
+  const body = (await opened.json()) as {
+    session: { sessionId: string; open: boolean; loading: boolean };
+  };
+  expect(body.session).toMatchObject({ open: true, loading: false });
+
+  const invalid = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: '/definitely/not/a/workspace' },
+  });
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toMatchObject({ error: { code: 'invalid_cwd' } });
+});
