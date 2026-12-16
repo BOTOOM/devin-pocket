@@ -200,9 +200,10 @@ for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
           Reflect.set(window, '__speech', this);
         }
         stop() {
+          const prior = Reflect.get(window, '__speechFinals') ?? [];
           this.onresult?.({
             resultIndex: 0,
-            results: [{ isFinal: true, 0: { transcript: 'last fragment' } }],
+            results: [...prior, { isFinal: true, 0: { transcript: 'last fragment' } }],
           });
           this.onend?.();
         }
@@ -219,16 +220,19 @@ for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
     await page.getByRole('button', { name: 'Dictate by voice', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Stop dictation', exact: true })).toBeVisible();
     await page.evaluate((empty) => {
-      Reflect.get(window, '__speech').onresult({
-        resultIndex: 0,
-        results: empty
-          ? []
-          : [
-              { isFinal: true, 0: { transcript: 'First fragment' } },
-              { isFinal: true, 0: { transcript: 'second fragment' } },
-              { isFinal: false, 0: { transcript: 'unfinished' } },
-            ],
-      });
+      const results = empty
+        ? []
+        : [
+            { isFinal: true, 0: { transcript: 'First fragment' } },
+            { isFinal: true, 0: { transcript: 'second fragment' } },
+            { isFinal: false, 0: { transcript: 'unfinished' } },
+          ];
+      Reflect.set(
+        window,
+        '__speechFinals',
+        results.filter((result) => result.isFinal),
+      );
+      Reflect.get(window, '__speech').onresult({ resultIndex: 0, results });
     }, outcome === 'empty');
     await expect(input).toHaveValue('Draft');
     await expect(page.getByTestId('dictation-interim')).toHaveCount(0);
@@ -321,6 +325,26 @@ test.describe('desktop dictation feedback', () => {
       });
     });
     await expect(page.getByTestId('dictation-interim')).toHaveText('partial preview');
+    await page.evaluate(() => {
+      Reflect.get(window, '__speech').onresult({
+        resultIndex: 0,
+        results: [
+          {
+            isFinal: false,
+            0: { transcript: `${'long dictation words '.repeat(24)}latest words are visible` },
+          },
+        ],
+      });
+    });
+    await expect(page.getByTestId('dictation-interim')).toContainText('latest words are visible');
+    await expect
+      .poll(() =>
+        page.getByTestId('dictation-interim').evaluate((node) => {
+          const scroll = node.parentElement;
+          return scroll ? scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1 : false;
+        }),
+      )
+      .toBe(true);
     await page.evaluate(() => Reflect.set(window, '__dictationLevel', 128));
     await expect.poll(amplitude).toBeLessThan(loud / 2);
   });

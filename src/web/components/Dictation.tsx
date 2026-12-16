@@ -73,6 +73,22 @@ function VoiceWaveform({ subscribeLevel }: { subscribeLevel: Controller['subscri
   );
 }
 
+function InterimPreview({ text }: { text: string }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element && text) element.scrollTop = element.scrollHeight;
+  }, [text]);
+  return (
+    <div
+      ref={scrollRef}
+      className="max-h-16 overflow-y-auto border-t px-3 py-2 text-xs text-muted-foreground"
+    >
+      <p data-testid="dictation-interim">{text}</p>
+    </div>
+  );
+}
+
 export function DictationButton({
   dictation,
   disabled,
@@ -149,13 +165,7 @@ export function DictationStatus({ dictation }: { dictation: Controller }) {
               <X className="size-4" />
             </Button>
           </div>
-          {finePointer && phase === 'listening' && interim && (
-            <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-              <p className="line-clamp-2" data-testid="dictation-interim">
-                {interim}
-              </p>
-            </div>
-          )}
+          {finePointer && phase === 'listening' && interim && <InterimPreview text={interim} />}
         </div>
       )}
       <Dialog
