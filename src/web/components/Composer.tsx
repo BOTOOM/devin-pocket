@@ -39,7 +39,7 @@ import { useT } from '@/i18n';
 import { insertAtCaret } from '@/lib/dictation/helpers';
 import { useDictation } from '@/lib/dictation/use-dictation';
 import { type DraftImage, type DraftMention, loadDraft, saveDraft } from '@/lib/drafts';
-import { useDesktop } from '@/lib/use-desktop';
+import { useDesktop, useFinePointer } from '@/lib/use-desktop';
 import { send } from '@/lib/ws';
 import { useStore } from '@/store';
 
@@ -129,8 +129,10 @@ export function Composer({
   const showSendOptions = !editingId && !asideDraft && hasContent;
   const alternateSendMode = sendMode === 'direct' ? 'queue' : 'direct';
   const desktop = useDesktop();
+  const finePointer = useFinePointer();
+  const keyboardHints = desktop || finePointer;
   const placeholder = agentReady
-    ? desktop && enterToSend
+    ? keyboardHints && enterToSend
       ? t(
           sendMode === 'direct'
             ? 'composer.placeholder.directShortcut'
