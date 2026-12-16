@@ -39,6 +39,7 @@ import { useT } from '@/i18n';
 import { insertAtCaret } from '@/lib/dictation/helpers';
 import { useDictation } from '@/lib/dictation/use-dictation';
 import { type DraftImage, type DraftMention, loadDraft, saveDraft } from '@/lib/drafts';
+import { useDesktop } from '@/lib/use-desktop';
 import { send } from '@/lib/ws';
 import { useStore } from '@/store';
 
@@ -126,6 +127,17 @@ export function Composer({
     text.trim().startsWith('/btw ') && btwOk && images.length === 0 && mentions.length === 0;
   const showStop = working === true && !hasContent && !editingId;
   const showSendOptions = !editingId && !asideDraft && hasContent;
+  const alternateSendMode = sendMode === 'direct' ? 'queue' : 'direct';
+  const desktop = useDesktop();
+  const placeholder = agentReady
+    ? desktop && enterToSend
+      ? t(
+          sendMode === 'direct'
+            ? 'composer.placeholder.directShortcut'
+            : 'composer.placeholder.queueShortcut',
+        )
+      : t('composer.placeholder')
+    : t('chat.agentNotReady');
 
   useEffect(() => {
     if (!state) return;
@@ -388,6 +400,32 @@ export function Composer({
     return () => observer.disconnect();
   }, [text]);
 
+  const sendActionLabel = showStop
+    ? t('composer.stop')
+    : editingId
+      ? t('composer.saveEdit')
+      : asideDraft
+        ? t('aside.ask')
+        : sendMode === 'direct'
+          ? t('composer.sendDirect')
+          : t('composer.sendToQueue');
+  const sendActionDisabled = showStop
+    ? false
+    : !agentReady || isSubmitting || isReadingImages || !hasContent;
+  const sendActionIcon = showStop ? (
+    <Square className="size-4 fill-current" />
+  ) : editingId ? (
+    <Check className="size-5" />
+  ) : sendMode === 'direct' || asideDraft ? (
+    <Send className="size-5" />
+  ) : (
+    <ListPlus className="size-5" />
+  );
+  const runSendAction = () => {
+    if (showStop) void send({ type: 'cancel', sessionId }).catch(() => {});
+    else void submit();
+  };
+
   return (
     <div
       data-testid="composer-dock"
@@ -644,92 +682,29 @@ export function Composer({
       />
       <div className="min-w-0 rounded-xl border border-input bg-card shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
         <DictationStatus dictation={dictation} />
-        <div className="flex min-w-0 items-end gap-1 pr-1">
-          <Textarea
-            ref={taRef}
-            value={text}
-            onChange={(e) => onTextChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !mentionOpen && enterToSend) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            placeholder={agentReady ? t('composer.placeholder') : t('chat.agentNotReady')}
-            disabled={!agentReady}
-            rows={1}
-            className={`max-h-36 min-h-11 w-full min-w-0 flex-1 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent ${
-              overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
-            }`}
-          />
-          <div className="mb-1 flex shrink-0 items-center gap-0.5">
-            <Button
-              size="icon"
-              variant={showStop ? 'destructive' : 'default'}
-              className="size-11 shrink-0 rounded-full"
-              aria-label={
-                showStop
-                  ? t('composer.stop')
-                  : editingId
-                    ? t('composer.saveEdit')
-                    : asideDraft
-                      ? t('aside.ask')
-                      : sendMode === 'direct'
-                        ? t('composer.sendDirect')
-                        : t('composer.sendToQueue')
-              }
-              disabled={
-                showStop ? false : !agentReady || isSubmitting || isReadingImages || !hasContent
-              }
-              aria-busy={isSubmitting}
-              onClick={() => {
-                if (showStop) {
-                  void send({ type: 'cancel', sessionId }).catch(() => {});
-                } else {
-                  void submit();
-                }
-              }}
-            >
-              {showStop ? (
-                <Square className="size-4 fill-current" />
-              ) : editingId ? (
-                <Check className="size-5" />
-              ) : sendMode === 'direct' || asideDraft ? (
-                <Send className="size-5" />
-              ) : (
-                <ListPlus className="size-5" />
-              )}
-            </Button>
-            {showSendOptions && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-11 w-9 shrink-0 rounded-full"
-                    aria-label={t('composer.sendOptions')}
-                    disabled={!agentReady || isSubmitting || isReadingImages}
-                  >
-                    <ChevronDown className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" side="top">
-                  {sendMode === 'direct' ? (
-                    <DropdownMenuItem className="min-h-11" onSelect={() => void submit('queue')}>
-                      <ListPlus className="size-5" />
-                      {t('composer.sendToQueue')}
-                    </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem className="min-h-11" onSelect={() => void submit('direct')}>
-                      <Send className="size-5" />
-                      {t('composer.sendDirect')}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        </div>
+        <Textarea
+          ref={taRef}
+          value={text}
+          onChange={(e) => onTextChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || e.shiftKey || mentionOpen) return;
+            if ((e.ctrlKey || e.metaKey) && showSendOptions) {
+              e.preventDefault();
+              submit(alternateSendMode);
+              return;
+            }
+            if (!e.altKey && enterToSend) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          placeholder={placeholder}
+          disabled={!agentReady}
+          rows={1}
+          className={`max-h-36 min-h-11 w-full min-w-0 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent ${
+            overflow ? 'overflow-y-auto' : 'overflow-y-hidden'
+          }`}
+        />
         <div className="flex min-w-0 items-center gap-0.5 p-1">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -797,6 +772,67 @@ export function Composer({
           <DictationButton dictation={dictation} disabled={!agentReady} />
           <StatusStrip state={state} sessionId={sessionId} />
           {state?.usage && <UsageBar state={state} />}
+          <div className="ml-auto flex shrink-0 items-center pl-1">
+            {showSendOptions ? (
+              <div className="flex h-11 shrink-0 overflow-hidden rounded-full bg-primary text-primary-foreground shadow-xs">
+                <Button
+                  size="icon"
+                  variant="default"
+                  className="h-full w-11 rounded-none bg-transparent hover:bg-primary-foreground/10"
+                  aria-label={sendActionLabel}
+                  disabled={sendActionDisabled}
+                  aria-busy={isSubmitting}
+                  onClick={runSendAction}
+                >
+                  {sendActionIcon}
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="default"
+                      size="icon"
+                      className="h-full w-9 rounded-none border-l border-primary-foreground/20 bg-transparent hover:bg-primary-foreground/10"
+                      aria-label={t('composer.sendOptions')}
+                      disabled={!agentReady || isSubmitting || isReadingImages}
+                    >
+                      <ChevronDown className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" side="top">
+                    {sendMode === 'direct' ? (
+                      <DropdownMenuItem className="min-h-11" onSelect={() => void submit('queue')}>
+                        <ListPlus className="size-5" />
+                        <span>{t('composer.sendToQueue')}</span>
+                        <span className="ml-auto pl-4 text-xs text-muted-foreground">
+                          {t('composer.shortcutHint')}
+                        </span>
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem className="min-h-11" onSelect={() => void submit('direct')}>
+                        <Send className="size-5" />
+                        <span>{t('composer.sendDirect')}</span>
+                        <span className="ml-auto pl-4 text-xs text-muted-foreground">
+                          {t('composer.shortcutHint')}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            ) : (
+              <Button
+                size="icon"
+                variant={showStop ? 'destructive' : 'default'}
+                className="size-11 shrink-0 rounded-full"
+                aria-label={sendActionLabel}
+                disabled={sendActionDisabled}
+                aria-busy={isSubmitting}
+                onClick={runSendAction}
+              >
+                {sendActionIcon}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 
