@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { insertAtCaret } from '../src/web/lib/dictation/helpers.js';
+import { audioLevelFromPcmBytes } from '../src/web/lib/dictation/level.js';
 import {
   dictationReducer,
   initialDictation,
@@ -32,6 +33,22 @@ it('handles preparation, bounded progress, listening, transcription, errors and 
   state = dictationReducer(state, { type: 'phase', phase: 'error' });
   expect(dictationReducer(state, { type: 'cancel' })).toEqual(initialDictation);
 });
+it('keeps interim speech preview only while listening', () => {
+  let state = dictationReducer(initialDictation, { type: 'phase', phase: 'listening' });
+  state = dictationReducer(state, { type: 'interim', value: 'hola parcial' });
+  expect(state.interim).toBe('hola parcial');
+  expect(dictationReducer(state, { type: 'phase', phase: 'transcribing' }).interim).toBe('');
+  expect(dictationReducer(state, { type: 'cancel' })).toEqual(initialDictation);
+});
+
+it('measures silence lower than voice-like PCM energy', () => {
+  expect(audioLevelFromPcmBytes([])).toBe(0);
+  expect(audioLevelFromPcmBytes(new Uint8Array(128).fill(128))).toBe(0);
+  const loud = new Uint8Array(128);
+  for (let index = 0; index < loud.length; index += 1) loud[index] = index % 2 ? 255 : 0;
+  expect(audioLevelFromPcmBytes(loud)).toBe(1);
+});
+
 it('inserts editable transcripts at the selection without sending or losing surrounding text', () => {
   expect(insertAtCaret('Hola mundo', 'buenos días', 4)).toEqual({
     value: 'Hola buenos días mundo',

@@ -8,7 +8,13 @@ import {
   startLocalRecognition,
 } from './speech';
 import { dictationReducer, initialDictation, resolveLanguage } from './state';
-import { type PcmCapture, startPcmCapture } from './whisper-audio';
+import {
+  type AudioLevelListener,
+  type AudioLevelMonitor,
+  type PcmCapture,
+  startAudioLevelMonitor,
+  startPcmCapture,
+} from './whisper-audio';
 
 export function useDictation(insert: (text: string) => void) {
   const [state, dispatch] = useReducer(dictationReducer, initialDictation);
@@ -19,17 +25,46 @@ export function useDictation(insert: (text: string) => void) {
   const capture = useRef<PcmCapture | null>(null);
   const speech = useRef<SpeechRecognitionInstance | null>(null);
   const speechFinals = useRef<string[]>([]);
+  const speechInterim = useRef('');
   const speechStopped = useRef(false);
+  const monitor = useRef<AudioLevelMonitor | null>(null);
+  const captureLevelUnsubscribe = useRef<(() => void) | null>(null);
+  const monitorLevelUnsubscribe = useRef<(() => void) | null>(null);
+  const levelListeners = useRef(new Set<AudioLevelListener>());
   const language = useRef(resolveLanguage('auto', getLang()));
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const limit = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
+  const emitLevel = useCallback((level: number) => {
+    for (const listener of levelListeners.current) listener(level);
+  }, []);
+  const subscribeLevel = useCallback((listener: AudioLevelListener) => {
+    levelListeners.current.add(listener);
+    listener(0);
+    return () => levelListeners.current.delete(listener);
+  }, []);
+  const detachLevelMeters = useCallback(() => {
+    captureLevelUnsubscribe.current?.();
+    captureLevelUnsubscribe.current = null;
+    monitorLevelUnsubscribe.current?.();
+    monitorLevelUnsubscribe.current = null;
+    emitLevel(0);
+  }, [emitLevel]);
+  const cancelMonitor = useCallback(() => {
+    const active = monitor.current;
+    monitor.current = null;
+    if (active) void active.cancel();
+  }, []);
+
   const cancel = useCallback(() => {
     generation.current++;
     speechFinals.current = [];
+    speechInterim.current = '';
     speechStopped.current = false;
     clearTimeout(idle.current);
     clearTimeout(limit.current);
+    detachLevelMeters();
+    cancelMonitor();
     worker.current?.terminate();
     worker.current = null;
     if (speech.current) {
@@ -42,7 +77,7 @@ export function useDictation(insert: (text: string) => void) {
     void capture.current?.cancel();
     capture.current = null;
     dispatch({ type: 'cancel' });
-  }, []);
+  }, [cancelMonitor, detachLevelMeters]);
 
   useEffect(() => {
     window.addEventListener('dp.dictation.delete', cancel);
@@ -86,6 +121,7 @@ export function useDictation(insert: (text: string) => void) {
               return;
             }
             capture.current = recorder;
+            captureLevelUnsubscribe.current = recorder.subscribeLevel(emitLevel);
             dispatch({ type: 'phase', phase: 'listening' });
           } catch {
             if (id === generation.current) fail();
@@ -108,6 +144,7 @@ export function useDictation(insert: (text: string) => void) {
   const startSpeech = async (install: boolean) => {
     const id = ++generation.current;
     speechFinals.current = [];
+    speechInterim.current = '';
     speechStopped.current = false;
     dispatch({ type: 'phase', phase: 'preparing', engine: 'speech' });
     const api = findSpeechRecognitionApi();
@@ -125,7 +162,13 @@ export function useDictation(insert: (text: string) => void) {
       save('engine', 'speech');
       speech.current = startLocalRecognition(api, language.current.speech, {
         onResult: (text, final) => {
-          if (id === generation.current && final) speechFinals.current.push(text);
+          if (id !== generation.current) return;
+          if (final) speechFinals.current.push(text);
+          speechInterim.current = final ? '' : text;
+          dispatch({
+            type: 'interim',
+            value: [...speechFinals.current, speechInterim.current].filter(Boolean).join(' '),
+          });
         },
         onError: () => {
           if (id === generation.current) fail();
@@ -133,14 +176,27 @@ export function useDictation(insert: (text: string) => void) {
         onEnd: () => {
           if (id === generation.current) {
             speech.current = null;
+            detachLevelMeters();
+            cancelMonitor();
             if (speechStopped.current && speechFinals.current.length)
               insertRef.current(speechFinals.current.join(' '));
             speechFinals.current = [];
+            speechInterim.current = '';
             dispatch({ type: 'phase', phase: 'idle' });
           }
         },
       });
       dispatch({ type: 'phase', phase: 'listening', engine: 'speech' });
+      void startAudioLevelMonitor()
+        .then((levelMonitor) => {
+          if (id !== generation.current || speechStopped.current || !speech.current) {
+            void levelMonitor.cancel();
+            return;
+          }
+          monitor.current = levelMonitor;
+          monitorLevelUnsubscribe.current = levelMonitor.subscribeLevel(emitLevel);
+        })
+        .catch(() => undefined);
     } catch {
       if (id === generation.current) await startWhisperOrConsent();
     }
@@ -179,11 +235,14 @@ export function useDictation(insert: (text: string) => void) {
     dispatch({ type: 'phase', phase: 'transcribing' });
     if (speech.current) {
       speechStopped.current = true;
+      detachLevelMeters();
+      cancelMonitor();
       speech.current.stop();
       return;
     }
     const recorder = capture.current;
     capture.current = null;
+    detachLevelMeters();
     if (!recorder) return;
     const id = generation.current;
     try {
@@ -210,6 +269,7 @@ export function useDictation(insert: (text: string) => void) {
     start,
     stop,
     cancel,
+    subscribeLevel,
     consent: async () => {
       save('consent', 'true');
       await startWhisper();

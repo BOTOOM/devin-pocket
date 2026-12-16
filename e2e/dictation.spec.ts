@@ -92,6 +92,14 @@ test.beforeEach(async ({ page }) => {
       createMediaStreamSource() {
         return this.createGain() as unknown as MediaStreamAudioSourceNode;
       }
+      createAnalyser() {
+        const node = this.createGain() as unknown as AnalyserNode;
+        node.fftSize = 512;
+        node.getByteTimeDomainData = (samples: Uint8Array) => {
+          samples.fill((Reflect.get(window, '__dictationLevel') as number | undefined) ?? 128);
+        };
+        return node;
+      }
     }
     Object.defineProperty(window, 'AudioContext', { value: StubContext });
   });
@@ -223,6 +231,7 @@ for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
       });
     }, outcome === 'empty');
     await expect(input).toHaveValue('Draft');
+    await expect(page.getByTestId('dictation-interim')).toHaveCount(0);
     if (outcome === 'error' || outcome === 'end') {
       await page.evaluate((error) => {
         const speech = Reflect.get(window, '__speech');
@@ -243,3 +252,76 @@ for (const outcome of ['stop', 'cancel', 'empty', 'error', 'end'] as const) {
     );
   });
 }
+
+test.describe('desktop dictation feedback', () => {
+  test.use({
+    viewport: { width: 1280, height: 800 },
+    isMobile: false,
+    hasTouch: false,
+  });
+
+  test('shows a live level waveform and interim speech preview', async ({ page }) => {
+    await page.addInitScript(() => {
+      class LocalSpeech {
+        static available = async () => 'available';
+        static install = async () => true;
+        processLocally = false;
+        continuous = false;
+        interimResults = false;
+        lang = '';
+        onresult: ((event: unknown) => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: ((event: { error: string }) => void) | null = null;
+        start() {
+          Reflect.set(window, '__speech', this);
+        }
+        stop() {
+          this.onend?.();
+        }
+        abort() {
+          this.onend?.();
+        }
+      }
+      Object.defineProperty(window, 'SpeechRecognition', { value: LocalSpeech });
+    });
+    await page.goto(`${base}/#/`);
+    await startSession(page);
+    await page.getByRole('button', { name: 'Dictate by voice', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Stop dictation', exact: true })).toBeVisible();
+    const canvas = page.locator('canvas').first();
+    await expect(canvas).toBeVisible();
+    const amplitude = () =>
+      canvas.evaluate((node) => {
+        const context = node.getContext('2d');
+        if (!context) return 0;
+        const pixels = context.getImageData(0, 0, node.width, node.height).data;
+        let minY = node.height;
+        let maxY = 0;
+        let colored = 0;
+        for (let y = 0; y < node.height; y += 1) {
+          for (let x = 0; x < node.width; x += 1) {
+            if (pixels[(y * node.width + x) * 4 + 3] > 10) {
+              colored += 1;
+              minY = Math.min(minY, y);
+              maxY = Math.max(maxY, y);
+            }
+          }
+        }
+        return colored ? maxY - minY + 1 : 0;
+      });
+    await page.waitForTimeout(150);
+    const silent = await amplitude();
+    await page.evaluate(() => Reflect.set(window, '__dictationLevel', 255));
+    await expect.poll(amplitude).toBeGreaterThan(silent + 4);
+    const loud = await amplitude();
+    await page.evaluate(() => {
+      Reflect.get(window, '__speech').onresult({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: 'partial preview' } }],
+      });
+    });
+    await expect(page.getByTestId('dictation-interim')).toHaveText('partial preview');
+    await page.evaluate(() => Reflect.set(window, '__dictationLevel', 128));
+    await expect.poll(amplitude).toBeLessThan(loud / 2);
+  });
+});
