@@ -548,12 +548,18 @@ test('ctrl enter uses the opposite send action on desktop', async ({ page }) => 
   await page.goto('/#/');
   await startSession(page);
   const input = page.locator('textarea');
-  await expect(input).toHaveAttribute('placeholder', /Ctrl\+Enter/);
+  await expect(input).not.toHaveAttribute('placeholder', /Ctrl\+Enter/);
   await input.fill('QUEUE_HOLD');
+  await expect(page.getByRole('button', { name: /Enviar directo|Send direct/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Opciones de envío|Send options/i })).toHaveCount(0);
   await input.press('Enter');
+  await expect.poll(() => sent.find((s) => s.text === 'QUEUE_HOLD')?.immediate).toBe(true);
   await expect(page.getByText('Working on queued task')).toBeVisible();
+  await expect(input).toHaveAttribute('placeholder', /Ctrl\+Enter/);
 
   await input.fill('CTRL_DIRECT');
+  await expect(page.getByRole('button', { name: /Enviar a la cola|Send to queue/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Opciones de envío|Send options/i })).toBeVisible();
   await input.press('Control+Enter');
   await expect.poll(() => sent.find((s) => s.text === 'CTRL_DIRECT')?.immediate).toBe(true);
   await expect(input).toHaveValue('');

@@ -127,12 +127,15 @@ export function Composer({
     text.trim().startsWith('/btw ') && btwOk && images.length === 0 && mentions.length === 0;
   const showStop = working === true && !hasContent && !editingId;
   const showSendOptions = !editingId && !asideDraft && hasContent;
-  const alternateSendMode = sendMode === 'direct' ? 'queue' : 'direct';
+  const queueApplies = working === true;
+  const effectiveSendMode = queueApplies ? sendMode : 'direct';
+  const showSendModeOptions = showSendOptions && queueApplies;
+  const alternateSendMode = effectiveSendMode === 'direct' ? 'queue' : 'direct';
   const desktop = useDesktop();
   const finePointer = useFinePointer();
   const keyboardHints = desktop || finePointer;
   const placeholder = agentReady
-    ? keyboardHints && enterToSend
+    ? keyboardHints && enterToSend && queueApplies
       ? t(
           sendMode === 'direct'
             ? 'composer.placeholder.directShortcut'
@@ -228,7 +231,8 @@ export function Composer({
   };
 
   const submit = useCallback(
-    async (mode: typeof sendMode = sendMode) => {
+    async (requestedMode: typeof sendMode = sendMode) => {
+      const mode = requestedMode === 'queue' && !queueApplies ? 'direct' : requestedMode;
       if (submitting.current || readingImages.current) return;
       dictation.cancel();
       const blocks: ContentBlock[] = [];
@@ -302,6 +306,7 @@ export function Composer({
       t,
       dictation.cancel,
       onStepAction,
+      queueApplies,
       sendMode,
     ],
   );
@@ -408,7 +413,7 @@ export function Composer({
       ? t('composer.saveEdit')
       : asideDraft
         ? t('aside.ask')
-        : sendMode === 'direct'
+        : effectiveSendMode === 'direct'
           ? t('composer.sendDirect')
           : t('composer.sendToQueue');
   const sendActionDisabled = showStop
@@ -418,7 +423,7 @@ export function Composer({
     <Square className="size-4 fill-current" />
   ) : editingId ? (
     <Check className="size-5" />
-  ) : sendMode === 'direct' || asideDraft ? (
+  ) : effectiveSendMode === 'direct' || asideDraft ? (
     <Send className="size-5" />
   ) : (
     <ListPlus className="size-5" />
@@ -775,7 +780,7 @@ export function Composer({
           <StatusStrip state={state} sessionId={sessionId} />
           {state?.usage && <UsageBar state={state} />}
           <div className="ml-auto flex shrink-0 items-center pl-1">
-            {showSendOptions ? (
+            {showSendModeOptions ? (
               <div className="flex h-11 shrink-0 overflow-hidden rounded-full bg-primary text-primary-foreground shadow-xs">
                 <Button
                   size="icon"
@@ -801,7 +806,7 @@ export function Composer({
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" side="top">
-                    {sendMode === 'direct' ? (
+                    {effectiveSendMode === 'direct' ? (
                       <DropdownMenuItem className="min-h-11" onSelect={() => void submit('queue')}>
                         <ListPlus className="size-5" />
                         <span>{t('composer.sendToQueue')}</span>
