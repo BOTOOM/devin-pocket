@@ -1526,8 +1526,15 @@ describe('devin-pocket server', () => {
     await p;
     // a buggy finally would drain the queue right here
     await new Promise((r) => setTimeout(r, 800));
-    const state = h.sessions.openStates().find((x) => x.sessionId === s.sessionId);
+    let state = h.sessions.openStates().find((x) => x.sessionId === s.sessionId);
     expect(state?.queue).toHaveLength(1);
+    h.sessions.enqueue(s.sessionId, [{ type: 'text', text: 'APPENDED_AFTER_STOP' }]);
+    await new Promise((r) => setTimeout(r, 800));
+    state = h.sessions.openStates().find((x) => x.sessionId === s.sessionId);
+    expect(state?.queue.map((item) => item.blocks[0])).toEqual([
+      { type: 'text', text: 'QUEUED_AFTER_STOP' },
+      { type: 'text', text: 'APPENDED_AFTER_STOP' },
+    ]);
   });
 
   it('app-created sessions survive restart via the global session/list', async () => {
