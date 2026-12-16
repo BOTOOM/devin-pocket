@@ -1,3 +1,14 @@
+## [0.25.0](https://github.com/BOTOOM/devin-pocket/compare/v0.24.0...v0.25.0) (2026-12-16)
+
+### Features
+
+* mostrar onda real y preview de dictado ([6c7609b](https://github.com/BOTOOM/devin-pocket/commit/6c7609be302bee1bc03da02d5456c06ec1403e83))
+
+### Bug Fixes
+
+* mantener visible el final del preview ([90e4205](https://github.com/BOTOOM/devin-pocket/commit/90e4205f8ec4d65b510b74c3afa26ca1ee8f73e9))
+* usar snapshot completo del dictado provisional ([f8f75c9](https://github.com/BOTOOM/devin-pocket/commit/f8f75c95f2e8c70225f16bb646d2a64085f40277))
+
 ## [0.24.0](https://github.com/BOTOOM/devin-pocket/compare/v0.23.0...v0.24.0) (2026-12-16)
 
 ### Features
