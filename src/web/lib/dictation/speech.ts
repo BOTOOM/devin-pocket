@@ -37,8 +37,13 @@ export interface SpeechRecognitionConstructor {
   install: (options: { langs: string[]; processLocally: true }) => Promise<boolean>;
 }
 
+export interface SpeechRecognitionTranscript {
+  finals: string[];
+  interim: string;
+}
+
 export interface SpeechRecognitionHandlers {
-  onResult: (transcript: string, final: boolean) => void;
+  onResult: (transcript: SpeechRecognitionTranscript) => void;
   onError: (code: string) => void;
   onEnd: () => void;
 }
@@ -97,11 +102,16 @@ export function startLocalRecognition(
   recognition.continuous = true;
   recognition.interimResults = true;
   recognition.onresult = (event) => {
-    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+    const finals: string[] = [];
+    const interims: string[] = [];
+    for (let index = 0; index < event.results.length; index += 1) {
       const result = event.results[index];
       const transcript = result?.[0]?.transcript?.trim();
-      if (result && transcript) handlers.onResult(transcript, result.isFinal);
+      if (!result || !transcript) continue;
+      if (result.isFinal) finals.push(transcript);
+      else interims.push(transcript);
     }
+    handlers.onResult({ finals, interim: interims.join(' ') });
   };
   recognition.onerror = (event) => handlers.onError(event.error);
   recognition.onend = handlers.onEnd;
