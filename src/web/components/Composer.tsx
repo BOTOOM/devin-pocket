@@ -127,7 +127,7 @@ export function Composer({
     text.trim().startsWith('/btw ') && btwOk && images.length === 0 && mentions.length === 0;
   const showStop = working === true && !hasContent && !editingId;
   const showSendOptions = !editingId && !asideDraft && hasContent;
-  const queueApplies = working === true;
+  const queueApplies = working === true || queueCount > 0;
   const effectiveSendMode = queueApplies ? sendMode : 'direct';
   const showSendModeOptions = showSendOptions && queueApplies;
   const alternateSendMode = effectiveSendMode === 'direct' ? 'queue' : 'direct';
