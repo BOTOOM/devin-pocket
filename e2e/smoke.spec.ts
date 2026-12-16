@@ -530,6 +530,71 @@ test('send mode setting and dropdown choose direct or queue', async ({ page }) =
   if (await stop.isVisible()) await stop.click();
 });
 
+test('ctrl enter uses the opposite send action on desktop', async ({ page }) => {
+  const sent: { text: string; immediate: boolean }[] = [];
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((msg) => {
+      const { cmd } = JSON.parse(String(msg)) as ClientEnvelope;
+      if (cmd.type === 'prompt.enqueue' && cmd.blocks[0]?.type === 'text') {
+        sent.push({ text: cmd.blocks[0].text, immediate: cmd.immediate === true });
+      }
+      server.send(msg);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+
+  await page.goto('/#/');
+  await startSession(page);
+  const input = page.locator('textarea');
+  await expect(input).not.toHaveAttribute('placeholder', /Ctrl\+Enter/);
+  await input.fill('QUEUE_HOLD');
+  await expect(page.getByRole('button', { name: /Enviar directo|Send direct/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Opciones de envío|Send options/i })).toHaveCount(
+    0,
+  );
+  await input.press('Enter');
+  await expect.poll(() => sent.find((s) => s.text === 'QUEUE_HOLD')?.immediate).toBe(true);
+  await expect(page.getByText('Working on queued task')).toBeVisible();
+  await expect(input).toHaveAttribute('placeholder', /Ctrl\+Enter/);
+
+  await input.fill('CTRL_DIRECT');
+  await expect(page.getByRole('button', { name: /Enviar a la cola|Send to queue/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Opciones de envío|Send options/i })).toBeVisible();
+  await input.press('Control+Enter');
+  await expect.poll(() => sent.find((s) => s.text === 'CTRL_DIRECT')?.immediate).toBe(true);
+  await expect(input).toHaveValue('');
+
+  await input.fill('ALT_QUEUE');
+  await input.press('Alt+Enter');
+  await expect.poll(() => sent.find((s) => s.text === 'ALT_QUEUE')?.immediate).toBe(false);
+
+  const send = page.getByRole('button', { name: /Enviar a la cola|Send to queue/i });
+  await input.fill('STILL_DRAFT');
+  const inputBox = await input.boundingBox();
+  const sendBox = await send.boundingBox();
+  const shellBox = await input.evaluate((el) => el.parentElement?.getBoundingClientRect());
+  expect(inputBox).toBeTruthy();
+  expect(sendBox).toBeTruthy();
+  expect(shellBox).toBeTruthy();
+  if (!inputBox || !sendBox || !shellBox) return;
+  expect(sendBox.y).toBeGreaterThan(inputBox.y + inputBox.height - 1);
+  expect(inputBox.width).toBeGreaterThan(shellBox.width - 4);
+
+  await input.fill('');
+  const stop = page.getByRole('button', { name: /^(Detener|Stop)$/ });
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  await input.fill('AFTER_STOP_WITH_PENDING_QUEUE');
+  await expect(page.getByRole('button', { name: /Enviar a la cola|Send to queue/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Opciones de envío|Send options/i })).toBeVisible();
+  await input.press('Enter');
+  await expect
+    .poll(() => sent.find((s) => s.text === 'AFTER_STOP_WITH_PENDING_QUEUE')?.immediate)
+    .toBe(false);
+});
+
 test('long history renders the last page and expands on load earlier', async ({ page }) => {
   await page.goto('/#/');
   await page.getByText('Fix the flaky test').click();

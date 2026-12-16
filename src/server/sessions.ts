@@ -766,9 +766,10 @@ export class SessionManager {
       throw new Error('session is not open');
     if (blocks.length === 0) throw new Error('empty prompt');
     if (s.queue.length >= 10) throw new Error('queue is full');
+    const shouldStart = s.queue.length === 0;
     const item: QueuedPrompt = { id: crypto.randomUUID(), blocks };
     this.emitEvent(sessionId, { type: 'queueChanged', queue: [...s.queue, item] });
-    this.startNext(sessionId);
+    if (shouldStart) this.startNext(sessionId);
     return item.id;
   }
 
