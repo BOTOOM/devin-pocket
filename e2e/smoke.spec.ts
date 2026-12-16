@@ -556,6 +556,11 @@ test('ctrl enter uses the opposite send action on desktop', async ({ page }) => 
   await input.fill('CTRL_DIRECT');
   await input.press('Control+Enter');
   await expect.poll(() => sent.find((s) => s.text === 'CTRL_DIRECT')?.immediate).toBe(true);
+  await expect(input).toHaveValue('');
+
+  await input.fill('ALT_QUEUE');
+  await input.press('Alt+Enter');
+  await expect.poll(() => sent.find((s) => s.text === 'ALT_QUEUE')?.immediate).toBe(false);
 
   const send = page.getByRole('button', { name: /Enviar a la cola|Send to queue/i });
   await input.fill('STILL_DRAFT');

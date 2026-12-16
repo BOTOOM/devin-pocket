@@ -695,7 +695,7 @@ export function Composer({
               submit(alternateSendMode);
               return;
             }
-            if (!e.altKey && enterToSend) {
+            if (enterToSend) {
               e.preventDefault();
               submit();
             }
