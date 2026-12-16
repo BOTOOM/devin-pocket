@@ -1,3 +1,17 @@
+## [0.24.0](https://github.com/BOTOOM/devin-pocket/compare/v0.23.0...v0.24.0) (2026-12-16)
+
+### Features
+
+* alinear envío del composer en la fila inferior ([fcf51ee](https://github.com/BOTOOM/devin-pocket/commit/fcf51ee960eeeaa1a25743edda6658f251452396))
+
+### Bug Fixes
+
+* **composer:** enviar directo cuando la cola no aplica ([e2d6022](https://github.com/BOTOOM/devin-pocket/commit/e2d602256affe8f4ad708e6fc16985e6d7a88e04))
+* **composer:** preservar la cola pendiente tras detener ([f5ee2b8](https://github.com/BOTOOM/devin-pocket/commit/f5ee2b8c30aca1db1db10b26a1764269c948375e))
+* conservar alt enter como envío ([4783398](https://github.com/BOTOOM/devin-pocket/commit/478339889d1d3148ba03a95f031bf60afae5dc8b))
+* mostrar hints de teclado según entrada ([3843df1](https://github.com/BOTOOM/devin-pocket/commit/3843df1ade2bc41ad6005dbae63d745426e61c2b))
+* **queue:** no reanudar mensajes detenidos al encolar ([df6a1f7](https://github.com/BOTOOM/devin-pocket/commit/df6a1f7022aabc04e24e98e8b06ee3c92380aac5))
+
 ## [0.23.0](https://github.com/BOTOOM/devin-pocket/compare/v0.22.0...v0.23.0) (2026-12-16)
 
 ### Features
