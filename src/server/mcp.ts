@@ -43,7 +43,7 @@ export class PocketMcpServer {
       { name: 'devin-pocket', version: VERSION },
       {
         instructions:
-          'Use these tools to inspect Devin sessions in devin-pocket, send asynchronous prompts, wait for runs, read transcripts and cancel turns. Prompts are text-only; permission requests must be approved by a human in the Pocket UI.',
+          'Use these tools to inspect Devin sessions in devin-pocket, send asynchronous prompts, wait for runs, read transcripts and cancel turns. Prompts are text-only; permission requests must be approved by a human in the Pocket UI. Session creation and mode changes are limited by the server machine policy.',
       },
     );
 
@@ -64,11 +64,19 @@ export class PocketMcpServer {
       'pocket_create_session',
       {
         description: 'Create and open a Devin session in a workspace directory.',
-        inputSchema: { cwd: z.string().min(1).max(4096).describe('Absolute workspace path') },
+        inputSchema: {
+          cwd: z.string().min(1).max(4096).describe('Absolute workspace path'),
+          mode: z
+            .string()
+            .min(1)
+            .max(80)
+            .optional()
+            .describe('Optional session mode id, if enabled by the server machine policy'),
+        },
       },
-      async ({ cwd }) => {
+      async ({ cwd, mode }) => {
         scoped('sessions:write');
-        return result({ session: await api.createSession(cwd) });
+        return result({ session: await api.createSession(cwd, mode) });
       },
     );
 
@@ -84,6 +92,22 @@ export class PocketMcpServer {
       async ({ sessionId, cwd }) => {
         scoped('sessions:write');
         return result({ session: await api.openSession(sessionId, cwd) });
+      },
+    );
+
+    server.registerTool(
+      'pocket_set_mode',
+      {
+        description:
+          'Change the mode of an open session when allowed by the server machine policy. Read session.modes/currentMode first.',
+        inputSchema: {
+          sessionId: z.string().min(1),
+          mode: z.string().min(1).max(80).describe('Mode id offered by the session'),
+        },
+      },
+      async ({ sessionId, mode }) => {
+        scoped('sessions:write');
+        return result({ session: await api.setSessionMode(sessionId, mode) });
       },
     );
 

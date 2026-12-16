@@ -17,6 +17,7 @@ import type {
 } from '../shared/protocol.js';
 import type { AgentAuthStore } from './agent-auth.js';
 import { sanitizeMachineEvent, truncateMachineString } from './machine-events.js';
+import type { MachinePolicyStore } from './machine-policy.js';
 import type { SessionManager } from './sessions.js';
 
 const MAX_JSON_BYTES = 64 * 1024;
@@ -74,6 +75,8 @@ function publicSession(state: SessionState | undefined, summary?: SessionSummary
     loading: state?.loading ?? false,
     seq: state?.seq ?? 0,
     error: state?.error,
+    currentMode: state?.currentMode,
+    modes: state?.modes.map((mode) => mode.id),
   };
 }
 
@@ -338,7 +341,14 @@ class MachineRunManager {
   }
 }
 
-const CreateSession = z.object({ cwd: z.string().min(1).max(4096) }).strict();
+const OpenSession = z.object({ cwd: z.string().min(1).max(4096) }).strict();
+const CreateSession = z
+  .object({
+    cwd: z.string().min(1).max(4096),
+    mode: z.string().min(1).max(80).optional(),
+  })
+  .strict();
+const SetModeBody = z.object({ mode: z.string().min(1).max(80) }).strict();
 const EmptyBody = z.object({}).strict();
 const PromptBody = z
   .object({
@@ -351,7 +361,13 @@ const PromptBody = z
 export class MachineApi {
   private runs: MachineRunManager;
 
-  constructor(private deps: { sessions: SessionManager; agentAuth: AgentAuthStore }) {
+  constructor(
+    private deps: {
+      sessions: SessionManager;
+      agentAuth: AgentAuthStore;
+      policy: MachinePolicyStore;
+    },
+  ) {
     this.runs = new MachineRunManager(deps.sessions);
   }
 
@@ -377,8 +393,94 @@ export class MachineApi {
     return [...byId.values()];
   }
 
-  async createSession(cwd: string): Promise<MachineSession> {
-    return publicSession(await this.deps.sessions.create(cwd));
+  private requireModePolicy(mode: string): void {
+    const policy = this.deps.policy.get();
+    if (!policy.allowSetMode) {
+      throw new MachineApiError(403, 'machine_mode_disabled', 'machine mode changes are disabled');
+    }
+    if (!policy.allowedModes.includes(mode)) {
+      throw new MachineApiError(403, 'machine_mode_not_allowed', `mode is not allowed: ${mode}`);
+    }
+  }
+
+  private openState(sessionId: string): SessionState {
+    const state = this.deps.sessions.openStates().find((s) => s.sessionId === sessionId);
+    if (!state) throw new MachineApiError(404, 'session_not_open', 'session is not open');
+    if (state.loading)
+      throw new MachineApiError(409, 'session_loading', 'session is still loading');
+    return state;
+  }
+
+  private requireOfferedMode(state: SessionState, mode: string): void {
+    if (!state.modes.some((available) => available.id === mode)) {
+      throw new MachineApiError(
+        409,
+        'machine_mode_unavailable',
+        `session does not offer mode: ${mode}`,
+      );
+    }
+  }
+
+  private async applyMode(sessionId: string, mode: string): Promise<MachineSession> {
+    this.requireRootSession(sessionId);
+    this.requireModePolicy(mode);
+    const state = this.openState(sessionId);
+    this.requireOfferedMode(state, mode);
+    if (state.currentMode !== mode) await this.deps.sessions.setMode(sessionId, mode);
+    return publicSession(this.openState(sessionId));
+  }
+
+  async createSession(cwd: string, mode?: string): Promise<MachineSession> {
+    if (!this.deps.policy.get().allowCreateSessions) {
+      throw new MachineApiError(
+        403,
+        'machine_create_disabled',
+        'machine session creation is disabled',
+      );
+    }
+    if (mode) {
+      this.requireModePolicy(mode);
+      if (!this.deps.sessions.canDeleteSessions()) {
+        throw new MachineApiError(
+          409,
+          'machine_mode_create_unsupported',
+          'agent cannot safely create a session with an initial mode',
+        );
+      }
+    }
+    if (!mode) return publicSession(await this.deps.sessions.create(cwd));
+    let createdId: string | undefined;
+    try {
+      const created = await this.deps.sessions.createWithMode(cwd, mode, (state) => {
+        createdId = state.sessionId;
+        this.requireModePolicy(mode);
+        this.requireOfferedMode(state, mode);
+      });
+      return publicSession(created);
+    } catch (error) {
+      if (!createdId) throw error;
+      let cleanupFailed = false;
+      try {
+        await this.deps.sessions.delete(createdId);
+      } catch {
+        cleanupFailed = true;
+        try {
+          this.deps.sessions.close(createdId);
+        } catch {}
+      }
+      if (cleanupFailed) {
+        throw new MachineApiError(
+          500,
+          'machine_mode_cleanup_failed',
+          `${(error as Error).message}; created session ${createdId} could not be removed`,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async setSessionMode(sessionId: string, mode: string): Promise<MachineSession> {
+    return this.applyMode(sessionId, mode);
   }
 
   getSession(sessionId: string): MachineSession {
@@ -496,7 +598,13 @@ export class MachineApi {
         this.requireScope(agent, 'sessions:write');
         const body = CreateSession.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
-        this.json(res, { session: await this.createSession(body.cwd) }, 201);
+        this.json(
+          res,
+          {
+            session: await this.createSession(body.cwd, body.mode),
+          },
+          201,
+        );
         return;
       }
 
@@ -509,9 +617,17 @@ export class MachineApi {
       if (resource === 'sessions' && id && action === 'open' && req.method === 'POST') {
         this.requireScope(agent, 'sessions:write');
         this.requireRootSession(id);
-        const body = CreateSession.parse(await jsonBody(req));
+        const body = OpenSession.parse(await jsonBody(req));
         this.reauthenticate(req, 'sessions:write');
         this.json(res, { session: await this.openSession(id, body.cwd) });
+        return;
+      }
+
+      if (resource === 'sessions' && id && action === 'mode' && req.method === 'POST') {
+        this.requireScope(agent, 'sessions:write');
+        const body = SetModeBody.parse(await jsonBody(req));
+        this.reauthenticate(req, 'sessions:write');
+        this.json(res, { session: await this.setSessionMode(id, body.mode) });
         return;
       }
 

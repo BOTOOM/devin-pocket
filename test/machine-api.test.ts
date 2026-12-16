@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgentProcess } from '../src/server/acp/agent.js';
 import { PocketServer } from '../src/server/http.js';
 import { Logger, StderrSink } from '../src/server/log.js';
@@ -16,6 +16,7 @@ import type {
   MachineRun,
   MachineTranscriptResponse,
 } from '../src/shared/machine-api.js';
+import type { ServerMessage } from '../src/shared/protocol.js';
 
 let root: string;
 let server: PocketServer;
@@ -96,6 +97,12 @@ function api(
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
   });
+}
+
+function updateMachinePolicy(patch: unknown) {
+  (
+    server as unknown as { machinePolicyStore: { update(input: unknown): unknown } }
+  ).machinePolicyStore.update(patch);
 }
 
 async function createAgent(scopes: string[], name = `agent-${Math.random()}`) {
@@ -228,6 +235,265 @@ it('runs prompts asynchronously and returns the same run for an idempotent retry
   );
 });
 
+it('enforces the machine policy for session creation and initial modes', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  const token = created.token;
+
+  const disabled = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd(), mode: 'plan' },
+  });
+  expect(disabled.status).toBe(403);
+  expect(await disabled.json()).toMatchObject({ error: { code: 'machine_mode_disabled' } });
+
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const messages: ServerMessage[] = [];
+  const stopListening = sessionManager.onEvent((message) => messages.push(message));
+  const planned = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd(), mode: 'plan' },
+  });
+  stopListening();
+  expect(planned.status).toBe(201);
+  const plannedBody = (await planned.json()) as {
+    session: { sessionId: string; currentMode?: string; modes?: string[] };
+  };
+  expect(plannedBody.session.currentMode).toBe('plan');
+  expect(plannedBody.session.modes).toEqual(
+    expect.arrayContaining(['normal', 'plan', 'accept-edits', 'bypass']),
+  );
+  const finalSnapshot = messages.findLast(
+    (message) =>
+      message.type === 'session.snapshot' &&
+      message.state.sessionId === plannedBody.session.sessionId,
+  );
+  expect(finalSnapshot).toMatchObject({
+    type: 'session.snapshot',
+    state: { currentMode: 'plan', loading: false },
+  });
+
+  const bypass = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd(), mode: 'bypass' },
+  });
+  expect(bypass.status).toBe(403);
+  expect(await bypass.json()).toMatchObject({ error: { code: 'machine_mode_not_allowed' } });
+
+  const unavailable = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd(), mode: 'smart' },
+  });
+  expect(unavailable.status).toBe(403);
+  expect(await unavailable.json()).toMatchObject({ error: { code: 'machine_mode_not_allowed' } });
+
+  updateMachinePolicy({ allowedModes: ['plan', 'smart'] });
+  const notOffered = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd(), mode: 'smart' },
+  });
+  expect(notOffered.status).toBe(409);
+  expect(await notOffered.json()).toMatchObject({ error: { code: 'machine_mode_unavailable' } });
+
+  updateMachinePolicy({ allowCreateSessions: false });
+  const creationDisabled = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  expect(creationDisabled.status).toBe(403);
+  expect(await creationDisabled.json()).toMatchObject({
+    error: { code: 'machine_create_disabled' },
+  });
+});
+
+it('blocks prompts while an initial mode is still being applied', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+
+  let releaseMode!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseMode = resolve;
+  });
+  const originalSetMode = agent.setMode.bind(agent);
+  const setMode = vi
+    .spyOn(agent, 'setMode')
+    .mockImplementation(async (sessionId: string, modeId: string) => {
+      await gate;
+      return originalSetMode(sessionId, modeId);
+    });
+
+  try {
+    const createResponse = api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    for (let i = 0; i < 100 && setMode.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(setMode).toHaveBeenCalled();
+    const sessionId = setMode.mock.calls[0]?.[0];
+    expect(sessionId).toBeTruthy();
+    if (!sessionId) throw new Error('missing created session id');
+
+    const earlyPrompt = await api(`/api/v1/sessions/${sessionId}/prompts`, {
+      method: 'POST',
+      token: created.token,
+      body: { text: 'too soon' },
+    });
+    expect(earlyPrompt.status).toBe(409);
+    expect(await earlyPrompt.json()).toMatchObject({ error: { code: 'session_loading' } });
+    await expect(
+      sessionManager.prompt(sessionId, [{ type: 'text', text: 'too soon' }]),
+    ).rejects.toThrow('initial session mode is being applied');
+
+    releaseMode();
+    const response = await createResponse;
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ session: { currentMode: 'plan' } });
+  } finally {
+    releaseMode();
+    setMode.mockRestore();
+  }
+});
+
+it('rechecks the mode policy after creating the session and cleans up', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const beforeResponse = await api('/api/v1/sessions', { token: created.token });
+  const before = ((await beforeResponse.json()) as { sessions: unknown[] }).sessions.length;
+
+  let releaseCreate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseCreate = resolve;
+  });
+  const originalNewSession = agent.newSession.bind(agent);
+  const newSession = vi.spyOn(agent, 'newSession').mockImplementation(async (cwd: string) => {
+    await gate;
+    return originalNewSession(cwd);
+  });
+
+  try {
+    const createResponse = api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    for (let i = 0; i < 100 && newSession.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(newSession).toHaveBeenCalled();
+    updateMachinePolicy({ allowSetMode: false });
+    releaseCreate();
+
+    const response = await createResponse;
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'machine_mode_disabled' } });
+    const listedResponse = await api('/api/v1/sessions', { token: created.token });
+    const listed = ((await listedResponse.json()) as { sessions: unknown[] }).sessions.length;
+    expect(listed).toBe(before);
+  } finally {
+    releaseCreate();
+    newSession.mockRestore();
+  }
+});
+
+it('rechecks the mode policy again while applying the initial mode', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const beforeResponse = await api('/api/v1/sessions', { token: created.token });
+  const before = ((await beforeResponse.json()) as { sessions: unknown[] }).sessions.length;
+  const originalSetMode = agent.setMode.bind(agent);
+  const setMode = vi
+    .spyOn(agent, 'setMode')
+    .mockImplementation(async (sessionId: string, modeId: string) => {
+      updateMachinePolicy({ allowSetMode: false });
+      return originalSetMode(sessionId, modeId);
+    });
+
+  try {
+    const response = await api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'machine_mode_disabled' } });
+    const listedResponse = await api('/api/v1/sessions', { token: created.token });
+    const listed = ((await listedResponse.json()) as { sessions: unknown[] }).sessions.length;
+    expect(listed).toBe(before);
+  } finally {
+    setMode.mockRestore();
+  }
+});
+
+it('rejects initial modes when the agent cannot clean up a failed create', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+  const canDelete = vi.spyOn(sessionManager, 'canDeleteSessions').mockReturnValue(false);
+  try {
+    const before = (await (await api('/api/v1/sessions', { token: created.token })).json()) as {
+      sessions: unknown[];
+    };
+    const response = await api('/api/v1/sessions', {
+      method: 'POST',
+      token: created.token,
+      body: { cwd: process.cwd(), mode: 'plan' },
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'machine_mode_create_unsupported' },
+    });
+    const listed = (await (await api('/api/v1/sessions', { token: created.token })).json()) as {
+      sessions: unknown[];
+    };
+    expect(listed.sessions).toHaveLength(before.sessions.length);
+  } finally {
+    canDelete.mockRestore();
+  }
+});
+
+it('changes modes through the machine API only for allowed modes', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  const token = created.token;
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan'] });
+
+  const sessionResponse = await api('/api/v1/sessions', {
+    method: 'POST',
+    token,
+    body: { cwd: process.cwd() },
+  });
+  const { session } = (await sessionResponse.json()) as { session: { sessionId: string } };
+
+  const changed = await api(`/api/v1/sessions/${session.sessionId}/mode`, {
+    method: 'POST',
+    token,
+    body: { mode: 'plan' },
+  });
+  expect(changed.status).toBe(200);
+  expect(await changed.json()).toMatchObject({ session: { currentMode: 'plan' } });
+
+  const bypass = await api(`/api/v1/sessions/${session.sessionId}/mode`, {
+    method: 'POST',
+    token,
+    body: { mode: 'bypass' },
+  });
+  expect(bypass.status).toBe(403);
+  expect(await bypass.json()).toMatchObject({ error: { code: 'machine_mode_not_allowed' } });
+
+  const listed = (await (await api('/api/v1/sessions', { token })).json()) as {
+    sessions: { sessionId: string; currentMode?: string }[];
+  };
+  expect(listed.sessions.find((item) => item.sessionId === session.sessionId)?.currentMode).toBe(
+    'plan',
+  );
+});
+
 it('exposes the same machine operations through the MCP endpoint', async () => {
   const created = await createAgent(['sessions:read', 'sessions:write', 'prompts:write']);
   const client = new Client({ name: 'machine-api-test', version: '1.0.0' });
@@ -242,6 +508,7 @@ it('exposes the same machine operations through the MCP endpoint', async () => {
       'pocket_list_sessions',
       'pocket_create_session',
       'pocket_open_session',
+      'pocket_set_mode',
       'pocket_send_message',
       'pocket_wait_run',
       'pocket_get_events',
@@ -284,6 +551,43 @@ it('exposes the same machine operations through the MCP endpoint', async () => {
   });
   const transcript = transcriptResult.structuredContent as MachineTranscriptResponse;
   expect(transcript.items.some((item) => item.text.includes('through mcp'))).toBe(true);
+
+  await client.close();
+});
+
+it('applies the machine policy to MCP session creation and mode changes', async () => {
+  const created = await createAgent(['sessions:read', 'sessions:write']);
+  updateMachinePolicy({ allowSetMode: true, allowedModes: ['plan', 'bypass'] });
+  const client = new Client({ name: 'machine-api-test', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${created.token}` } },
+  });
+  await client.connect(transport);
+
+  const createdResult = await client.callTool({
+    name: 'pocket_create_session',
+    arguments: { cwd: process.cwd(), mode: 'plan' },
+  });
+  expect(createdResult.isError).not.toBe(true);
+  const createdData = createdResult.structuredContent as {
+    session: { sessionId: string; currentMode?: string };
+  };
+  expect(createdData.session.currentMode).toBe('plan');
+
+  const changedResult = await client.callTool({
+    name: 'pocket_set_mode',
+    arguments: { sessionId: createdData.session.sessionId, mode: 'bypass' },
+  });
+  expect(changedResult.isError).not.toBe(true);
+  expect(changedResult.structuredContent).toMatchObject({ session: { currentMode: 'bypass' } });
+
+  updateMachinePolicy({ allowSetMode: false });
+  const disabledResult = await client.callTool({
+    name: 'pocket_set_mode',
+    arguments: { sessionId: createdData.session.sessionId, mode: 'plan' },
+  });
+  expect(disabledResult.isError).toBe(true);
+  expect(JSON.stringify(disabledResult.content)).toContain('machine mode changes are disabled');
 
   await client.close();
 });

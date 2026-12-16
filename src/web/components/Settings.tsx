@@ -1,3 +1,4 @@
+import type { MachinePolicy } from '@shared/machine-api';
 import type { BillingInfo, Workspace } from '@shared/protocol';
 import { ChevronLeft, ExternalLink, FolderPlus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -16,6 +17,7 @@ import { setLang, useT } from '@/i18n';
 import { baseName } from '@/lib/format';
 import { navigate } from '@/lib/router';
 import { setTheme, useTheme } from '@/lib/theme';
+import { send } from '@/lib/ws';
 import { setPrefs, useStore } from '@/store';
 
 const CAP_LABELS: Record<string, string> = {
@@ -145,6 +147,126 @@ function BillingCard({ billing, t }: { billing: BillingInfo; t: ReturnType<typeo
   );
 }
 
+const COMMON_MACHINE_MODES = ['smart', 'code', 'ask', 'plan', 'bypass'];
+
+function MachinePolicyCard() {
+  const t = useT();
+  const settings = useStore((s) => s.settings);
+  const open = useStore((s) => s.open);
+  const policy = settings?.machinePolicy;
+  if (!policy) return null;
+
+  const labels = new Map<string, string>();
+  for (const state of open.values()) {
+    for (const mode of state.modes) labels.set(mode.id, mode.name);
+  }
+  const sessionModes = [...open.values()].flatMap((state) => state.modes.map((mode) => mode.id));
+  const choices = [...new Set([...COMMON_MACHINE_MODES, ...sessionModes, ...policy.allowedModes])];
+  const update = (patch: Partial<MachinePolicy>) => {
+    void send({ type: 'machinePolicy.set', policy: patch }).catch(() => {});
+  };
+
+  return (
+    <Card>
+      <CardHeader className="p-4 pb-1">
+        <CardTitle className="text-base">{t('settings.machineApi')}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 p-4 pt-0">
+        <p className="text-xs text-muted-foreground">{t('settings.machineApi.hint')}</p>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <Label htmlFor="machine-create">{t('settings.machineApi.allowCreate')}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settings.machineApi.allowCreate.hint')}
+            </p>
+          </div>
+          <Switch
+            id="machine-create"
+            checked={policy.allowCreateSessions}
+            onCheckedChange={(allowCreateSessions) => update({ allowCreateSessions })}
+          />
+        </div>
+        <Separator />
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <Label htmlFor="machine-mode">{t('settings.machineApi.allowMode')}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settings.machineApi.allowMode.hint')}
+            </p>
+          </div>
+          <Switch
+            id="machine-mode"
+            checked={policy.allowSetMode}
+            onCheckedChange={(allowSetMode) => update({ allowSetMode })}
+          />
+        </div>
+        <div className="space-y-2">
+          <div>
+            <Label>{t('settings.machineApi.allowedModes')}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('settings.machineApi.allowedModes.hint')}
+            </p>
+          </div>
+          <div className="space-y-1">
+            {choices.map((mode) => {
+              const allowed = policy.allowedModes.includes(mode);
+              const label = labels.get(mode);
+              return (
+                <div
+                  key={mode}
+                  className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`font-mono text-sm font-medium ${mode === 'bypass' ? 'text-warning' : ''}`}
+                      >
+                        {mode}
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={
+                          allowed
+                            ? 'border-success/40 bg-success/10 text-success'
+                            : 'text-muted-foreground'
+                        }
+                      >
+                        {t(
+                          allowed
+                            ? 'settings.machineApi.modeAllowed'
+                            : 'settings.machineApi.modeBlocked',
+                        )}
+                      </Badge>
+                    </div>
+                    {label && label !== mode && (
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{label}</p>
+                    )}
+                  </div>
+                  <Switch
+                    checked={allowed}
+                    aria-label={`${mode}: ${t(
+                      allowed
+                        ? 'settings.machineApi.modeAllowed'
+                        : 'settings.machineApi.modeBlocked',
+                    )}`}
+                    onCheckedChange={(checked) =>
+                      update({
+                        allowedModes: checked
+                          ? [...new Set([...policy.allowedModes, mode])]
+                          : policy.allowedModes.filter((allowedMode) => allowedMode !== mode),
+                      })
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function SettingsScreen() {
   const t = useT();
   const { theme } = useTheme();
@@ -173,6 +295,7 @@ export function SettingsScreen() {
         <div className="pane-page space-y-4 p-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0 lg:[&>*]:min-w-0">
           <UpdateNotice />
           <DevicesCard />
+          <MachinePolicyCard />
           <DictationSettings />
           <Card>
             <CardContent className="space-y-3 p-4">

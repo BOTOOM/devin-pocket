@@ -410,8 +410,12 @@ Pocket can act as a small gateway for another program or AI agent:
 
 `remote agent → HTTPS tunnel → Pocket /api/v1 → ACP → Devin`
 
-Machine clients do not use browser pairing cookies or a Devin API key. Create a
-separate scoped credential on the host while Pocket is running:
+Machine clients do not use browser pairing cookies or a Devin API key. Use this order:
+
+1. Start Pocket on the host, for example `devin-pocket start` (add your normal remote-host
+   flags if needed).
+2. Expose it through your HTTPS/access-controlled tunnel only if the agent is remote.
+3. While that server is running, create a separate scoped credential on the same host:
 
 ```sh
 devin-pocket agents create \
@@ -420,6 +424,10 @@ devin-pocket agents create \
 devin-pocket agents list
 devin-pocket agents revoke <id>
 ```
+
+4. In Pocket Settings → API & MCP, choose whether machine agents may create sessions or
+   change modes, and which modes are allowed.
+5. Give the agent the tunnel URL plus the token.
 
 The plaintext `dpa_...` token is printed only once; only its SHA-256 hash is stored.
 Scopes are `sessions:read` (list/read sessions, runs, events and transcripts), `sessions:write`
@@ -431,9 +439,10 @@ Core endpoints:
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /api/v1/sessions` | list known/open sessions |
-| `POST /api/v1/sessions` | create a session with `{"cwd":"..."}` |
+| `POST /api/v1/sessions` | create a session with `{"cwd":"...","mode":"smart"}` (`mode` optional) |
 | `GET /api/v1/sessions/:id` | read session status |
 | `POST /api/v1/sessions/:id/open` | attach/load with `{"cwd":"..."}` |
+| `POST /api/v1/sessions/:id/mode` | change mode with `{"mode":"smart"}` |
 | `GET /api/v1/sessions/:id/events?afterSeq=N` | incremental open-session events (up to 200) |
 | `GET /api/v1/sessions/:id/transcript` | machine-friendly transcript summary |
 | `POST /api/v1/sessions/:id/prompts` | start a text prompt asynchronously |
@@ -472,6 +481,16 @@ machine-friendly projection of user/assistant text, thoughts, tool status,
 command output, locations and diffs. Both endpoints require the session to be
 open in Pocket.
 
+Machine session responses include `currentMode` and the offered `modes`. Mode control is
+limited by the server-side API & MCP policy in Settings. By default agents may create
+sessions but may not change modes; enabling mode changes allows only the mode ids selected
+there (`smart` initially, never `bypass` unless explicitly enabled). This policy only
+limits machine clients; the normal Pocket UI can still use every mode offered by the agent. If creation with a
+mode fails, Pocket removes the newly created empty session instead of leaving it in the
+wrong mode.
+Because that cleanup needs agent session-delete support, older agents can instead create the
+session first and then call the mode endpoint.
+
 The machine API is credential-protected even on loopback, but it is still not a
 public-internet API by itself. Expose it only through your HTTPS/access-controlled
 tunnel. Approval requests are intentionally not auto-approved: when a run enters
@@ -489,8 +508,9 @@ Available tools:
 | Tool | Purpose |
 | --- | --- |
 | `pocket_list_sessions` | list sessions and state |
-| `pocket_create_session` | create/open a session in a cwd |
+| `pocket_create_session` | create/open a session in a cwd, optionally with a mode |
 | `pocket_open_session` | open/load an existing session |
+| `pocket_set_mode` | change a session mode when allowed by policy |
 | `pocket_send_message` | start an asynchronous text prompt |
 | `pocket_wait_run` | wait up to 120s for a run state |
 | `pocket_get_events` | read incremental events by sequence |

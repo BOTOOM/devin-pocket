@@ -126,6 +126,7 @@ export class SessionManager {
   /** sessionId → in-flight open() so concurrent requests share one replay */
   private opening = new Map<string, Promise<SessionState>>();
   private stepMutations = new Set<string>();
+  private preparingInitialMode = new Set<string>();
   private revertPreviews = new Map<
     string,
     { id: string; seq: number; target: StepTarget; expiresAt: number }
@@ -464,13 +465,17 @@ export class SessionManager {
     return filtered;
   }
 
-  async create(cwd: string): Promise<SessionState> {
+  async create(cwd: string, options: { prepareMode?: boolean } = {}): Promise<SessionState> {
     cwd = validateCwd(cwd, this.workspaces);
     const res = await this.agent.newSession(cwd);
     const _s = this.ensure(res.sessionId, cwd);
     this.hydrated.add(res.sessionId);
     this.attached.add(res.sessionId);
     this.agent.trackOpen(res.sessionId, cwd);
+    if (options.prepareMode) {
+      this.preparingInitialMode.add(res.sessionId);
+      this.emitEvent(res.sessionId, { type: 'loading', loading: true });
+    }
     if (res.modes) {
       this.emitEvent(res.sessionId, {
         type: 'modes',
@@ -488,6 +493,35 @@ export class SessionManager {
     this.emit({ type: 'session.snapshot', state: this.sessions.get(res.sessionId)! });
     void this.list(cwd).catch((e) => this.log.warn(`session/list: ${(e as Error).message}`));
     return this.sessions.get(res.sessionId)!;
+  }
+
+  /** Create a session and validate it before applying the mode and again before unlocking it. */
+  async createWithMode(
+    cwd: string,
+    modeId: string,
+    validate?: (state: SessionState) => void,
+  ): Promise<SessionState> {
+    const created = await this.create(cwd, { prepareMode: true });
+    try {
+      validate?.(created);
+      if (created.currentMode !== modeId) await this.setModeInternal(created.sessionId, modeId);
+      const applied = this.sessions.get(created.sessionId);
+      if (!applied) throw new Error('session closed while applying the initial mode');
+      validate?.(applied);
+      this.emitEvent(created.sessionId, { type: 'loading', loading: false });
+      const finished = this.sessions.get(created.sessionId);
+      if (!finished) throw new Error('session closed while applying the initial mode');
+      this.emit({ type: 'session.snapshot', state: finished });
+      return finished;
+    } finally {
+      this.preparingInitialMode.delete(created.sessionId);
+    }
+  }
+
+  private assertNotPreparingInitialMode(sessionId: string): void {
+    if (this.preparingInitialMode.has(sessionId)) {
+      throw new Error('initial session mode is being applied');
+    }
   }
 
   open(sessionId: string, cwd: string): Promise<SessionState> {
@@ -662,6 +696,10 @@ export class SessionManager {
     void this.list().catch((e) => this.log.warn(`session/list: ${(e as Error).message}`));
   }
 
+  canDeleteSessions(): boolean {
+    return !!this.agent.agentInfo?.caps.deleteSessions;
+  }
+
   async delete(sessionId: string): Promise<void> {
     if (this.stepMutations.has(sessionId)) throw new Error('session step operation in progress');
     await this.agent.deleteSession(sessionId);
@@ -691,6 +729,7 @@ export class SessionManager {
   }
 
   askAside(sessionId: string, question: string): void {
+    this.assertNotPreparingInitialMode(sessionId);
     const s = this.sessions.get(sessionId);
     const q = question.trim();
     if (!s || s.loading || this.stepMutations.has(sessionId))
@@ -721,6 +760,7 @@ export class SessionManager {
   }
 
   enqueue(sessionId: string, blocks: CB[]): string {
+    this.assertNotPreparingInitialMode(sessionId);
     const s = this.sessions.get(sessionId);
     if (!s || s.loading || this.stepMutations.has(sessionId))
       throw new Error('session is not open');
@@ -734,6 +774,7 @@ export class SessionManager {
 
   /** Queue-jump a direct prompt without starting older queued prompts first. */
   async enqueueNow(sessionId: string, blocks: CB[]): Promise<string> {
+    this.assertNotPreparingInitialMode(sessionId);
     const s = this.sessions.get(sessionId);
     if (!s || s.loading || this.stepMutations.has(sessionId))
       throw new Error('session is not open');
@@ -768,6 +809,7 @@ export class SessionManager {
   }
 
   async sendNow(sessionId: string, id: string): Promise<void> {
+    this.assertNotPreparingInitialMode(sessionId);
     if (this.stepMutations.has(sessionId)) throw new Error('session step operation in progress');
     const s = this.sessions.get(sessionId);
     const item = s?.queue.find((p) => p.id === id);
@@ -889,11 +931,9 @@ export class SessionManager {
   }
 
   async prompt(sessionId: string, blocks: CB[]): Promise<{ stopReason: string }> {
-    if (
-      !this.sessions.has(sessionId) ||
-      this.active.has(sessionId) ||
-      this.stepMutations.has(sessionId)
-    )
+    this.assertNotPreparingInitialMode(sessionId);
+    const state = this.sessions.get(sessionId);
+    if (!state || state.loading || this.active.has(sessionId) || this.stepMutations.has(sessionId))
       throw new Error('session is not open or already working');
     if (!this.canDispatch(sessionId)) throw new Error('session is not attached to the agent');
     this.active.add(sessionId);
@@ -929,6 +969,7 @@ export class SessionManager {
   }
 
   private stepSession(sessionId: string): SessionState {
+    this.assertNotPreparingInitialMode(sessionId);
     if (!this.agent.agentInfo?.caps.stepPicker) throw new Error('step picker is not supported');
     const state = this.sessions.get(sessionId);
     if (
@@ -1019,12 +1060,18 @@ export class SessionManager {
     }
   }
 
-  async setMode(sessionId: string, modeId: string): Promise<void> {
+  private async setModeInternal(sessionId: string, modeId: string): Promise<void> {
     await this.agent.setMode(sessionId, modeId);
     this.emitEvent(sessionId, { type: 'mode', modeId });
   }
 
+  async setMode(sessionId: string, modeId: string): Promise<void> {
+    this.assertNotPreparingInitialMode(sessionId);
+    await this.setModeInternal(sessionId, modeId);
+  }
+
   async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
+    this.assertNotPreparingInitialMode(sessionId);
     const opts = await this.agent.setConfigOption(sessionId, configId, value);
     if (opts) this.emitEvent(sessionId, { type: 'configOptions', options: opts });
   }
