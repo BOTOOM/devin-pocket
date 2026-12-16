@@ -161,13 +161,13 @@ export function useDictation(insert: (text: string) => void) {
       if (id !== generation.current) return;
       save('engine', 'speech');
       speech.current = startLocalRecognition(api, language.current.speech, {
-        onResult: (text, final) => {
+        onResult: (transcript) => {
           if (id !== generation.current) return;
-          if (final) speechFinals.current.push(text);
-          speechInterim.current = final ? '' : text;
+          speechFinals.current = transcript.finals;
+          speechInterim.current = transcript.interim;
           dispatch({
             type: 'interim',
-            value: [...speechFinals.current, speechInterim.current].filter(Boolean).join(' '),
+            value: [...transcript.finals, transcript.interim].filter(Boolean).join(' '),
           });
         },
         onError: () => {
