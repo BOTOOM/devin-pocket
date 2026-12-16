@@ -1,3 +1,23 @@
+## [0.23.0](https://github.com/BOTOOM/devin-pocket/compare/v0.22.0...v0.23.0) (2026-12-16)
+
+### Features
+
+* configurar control de modos para agentes ([a46e504](https://github.com/BOTOOM/devin-pocket/commit/a46e504aee0ad7e51343d2358e80827310f6518f))
+
+### Bug Fixes
+
+* aclarar modos permitidos para API y MCP ([f96b872](https://github.com/BOTOOM/devin-pocket/commit/f96b87260a716831ee0507ae5ba7cf5302c4b30d))
+* bloquear sesiones durante el modo inicial ([46e5cb8](https://github.com/BOTOOM/devin-pocket/commit/46e5cb87b4c84ee5c7188837c9d2eed416addf69))
+* endurecer creación de sesiones con modo inicial ([6da9dcd](https://github.com/BOTOOM/devin-pocket/commit/6da9dcd3effc76ad2f672205c99d487792116fc2))
+* revalidar antes de desbloquear el modo inicial ([56e018b](https://github.com/BOTOOM/devin-pocket/commit/56e018b01a7e9daed96adabab3e459e98e71bdde))
+* revalidar la política antes de aplicar el modo ([c41c4aa](https://github.com/BOTOOM/devin-pocket/commit/c41c4aa194ace096e850b204daf00cf42eb4ad33))
+* revertir política machine si falla el guardado ([c14aae8](https://github.com/BOTOOM/devin-pocket/commit/c14aae82b6df4ef136aabdc9934b50c40ad06658))
+* sincronizar el modo tras la carga inicial ([2c13b4d](https://github.com/BOTOOM/devin-pocket/commit/2c13b4d5ad4952824087a4956c7805a89f958c06))
+
+### Documentation
+
+* aclarar orden de configuración de agentes ([bd554ca](https://github.com/BOTOOM/devin-pocket/commit/bd554ca02225e5790d318a5612a813c2b290a09d))
+
 ## [0.22.0](https://github.com/BOTOOM/devin-pocket/compare/v0.21.0...v0.22.0) (2026-12-15)
 
 ### Features
