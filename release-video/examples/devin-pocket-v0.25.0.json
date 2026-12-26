@@ -1,0 +1,45 @@
+{
+  "project": "Devin Pocket",
+  "initials": "DP",
+  "tag": "v0.25.0",
+  "date": "2026-12-16",
+  "subtitle": "Tu agente Devin, desde el navegador.",
+  "hook": "Habla. Mira cómo toma forma.",
+  "releaseUrl": "https://github.com/BOTOOM/devin-pocket/releases/tag/v0.25.0",
+  "installCommand": "npm i -g devin-pocket@latest",
+  "feature": {
+    "visual": "waveform",
+    "label": "Dictado en vivo",
+    "headline": "Ve lo que dices.",
+    "bullets": [
+      "La onda reacciona a tu voz.",
+      "Lee la transcripción mientras hablas.",
+      "El final del texto sigue a la vista."
+    ],
+    "preview": [
+      "Devin, revisa el flujo de inicio.",
+      "Prueba primero desde el móvil.",
+      "Si algo falla, dime en qué paso."
+    ]
+  },
+  "changes": [
+    {
+      "kind": "Novedad",
+      "title": "Onda en tiempo real",
+      "description": "La señal visual ahora refleja el audio del micrófono.",
+      "ref": "6c7609b"
+    },
+    {
+      "kind": "Corrección",
+      "title": "El final, siempre visible",
+      "description": "La vista previa acompaña lo último que dictaste.",
+      "ref": "90e4205"
+    },
+    {
+      "kind": "Corrección",
+      "title": "Vista previa completa",
+      "description": "El dictado provisional usa el texto acumulado completo.",
+      "ref": "f8f75c9"
+    }
+  ]
+}

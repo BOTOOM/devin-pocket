@@ -1,0 +1,17 @@
+<template>
+  <section id="changelog" data-composition-id="changelog" data-width="1920" data-height="1080" data-no-timeline>
+    <div class="grid-background" aria-hidden="true"></div>
+    <div class="stage">
+      <div class="rail">
+        <div class="brand"><span class="mark">{{initials}}</span> {{project}}</div>
+        <div class="meta">03 / 04</div>
+      </div>
+      <div class="changes-content" data-hold>
+        <p class="eyebrow reveal" style="--t: 0.06s">NOTAS DE VERSIÓN</p>
+        <h2 class="reveal" style="--t: 0.13s">Qué cambió.</h2>
+        <div class="changes-grid">{{changes}}</div>
+      </div>
+      <div class="rail footer"><span class="eyebrow">CHANGELOG</span><span class="meta">{{tag}}</span></div>
+    </div>
+  </section>
+</template>

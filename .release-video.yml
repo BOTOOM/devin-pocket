@@ -1,0 +1,27 @@
+project:
+  name: Devin Pocket
+  repository: BOTOOM/devin-pocket
+  website: https://devin-pocket.edwardiaz.dev
+  subtitle: Tu agente Devin, desde el navegador.
+  install_command: npm i -g devin-pocket@latest
+
+brand:
+  background: '#0b1017'
+  surface: '#131d28'
+  foreground: '#f4f8fc'
+  muted: '#adbfce'
+  accent: '#aafb85'
+
+video:
+  width: 1920
+  height: 1080
+  fps: 30
+  language: es
+  duration_seconds: 22
+  template: release-video/index.html
+
+delivery:
+  github_release_asset:
+    filename: release-video-es.mp4
+  notion:
+    enabled: true

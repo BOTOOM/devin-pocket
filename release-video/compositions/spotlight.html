@@ -1,0 +1,23 @@
+<template>
+  <section id="spotlight" data-composition-id="spotlight" data-width="1920" data-height="1080" data-no-timeline>
+    <div class="grid-background" aria-hidden="true"></div>
+    <div class="stage">
+      <div class="rail">
+        <div class="brand"><span class="mark">{{initials}}</span> {{project}}</div>
+        <div class="meta">02 / 04</div>
+      </div>
+      <div class="spotlight">
+        <div class="feature-copy">
+          <p class="eyebrow reveal" style="--t: 0.08s">{{featureLabel}}</p>
+          <h2 class="reveal" style="--t: 0.19s">{{headline}}</h2>
+          <ul class="bullets">{{bullets}}</ul>
+        </div>
+        <div class="demo-card reveal" style="--t: 0.14s">
+          <div class="rail demo-header"><span class="brand">{{project}}</span><span class="meta">VISTA ILUSTRATIVA</span></div>
+          {{visual}}
+        </div>
+      </div>
+      <div class="rail footer"><span class="eyebrow">EN ACCIÓN</span><span class="meta">{{tag}}</span></div>
+    </div>
+  </section>
+</template>

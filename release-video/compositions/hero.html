@@ -1,0 +1,29 @@
+<template>
+  <section id="hero" data-composition-id="hero" data-width="1920" data-height="1080" data-no-timeline>
+    <div class="grid-background" aria-hidden="true"></div>
+    <div class="glow" aria-hidden="true"></div>
+    <div class="orbit" aria-hidden="true">
+      <svg class="orbit-ring" viewBox="0 0 536 536" fill="none" aria-hidden="true">
+        <circle cx="268" cy="268" r="204" stroke="var(--line)" stroke-width="2"/>
+        <circle cx="268" cy="268" r="162" stroke="var(--line)" stroke-width="2" stroke-dasharray="4 9"/>
+        <circle cx="268" cy="268" r="116" stroke="var(--line)" stroke-width="2"/>
+        <path d="M268 55v426M55 268h426" stroke="var(--line)" stroke-width="2"/>
+        <path d="M268 64a204 204 0 0 1 204 204" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="472" cy="268" r="11" fill="var(--accent)"/>
+      </svg>
+    </div>
+    <div class="stage">
+      <div class="rail">
+        <div class="brand"><span class="mark">{{initials}}</span> {{project}}</div>
+        <div class="meta">01 / 04</div>
+      </div>
+      <div class="hero-content">
+        <div class="pill reveal" style="--t: 0.08s"><span class="dot"></span> RELEASE {{tag}}</div>
+        <h1 class="reveal" style="--t: 0.20s">{{project}}</h1>
+        <p class="hero-line reveal" style="--t: 0.34s">{{hook}}</p>
+        <p class="subline reveal" style="--t: 0.46s">{{subtitle}}</p>
+      </div>
+      <div class="rail footer"><span class="eyebrow">NUEVA VERSIÓN</span><time class="meta" datetime="{{date}}">{{dateLabel}}</time></div>
+    </div>
+  </section>
+</template>

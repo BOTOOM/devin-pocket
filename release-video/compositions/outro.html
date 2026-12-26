@@ -1,0 +1,19 @@
+<template>
+  <section id="outro" data-composition-id="outro" data-width="1920" data-height="1080" data-no-timeline>
+    <div class="grid-background" aria-hidden="true"></div>
+    <div class="mark outro-mark reveal" style="--t: 0.15s" aria-hidden="true">{{initials}}</div>
+    <div class="stage">
+      <div class="rail">
+        <div class="brand"><span class="mark">{{initials}}</span> {{project}}</div>
+        <div class="meta">04 / 04</div>
+      </div>
+      <div class="outro-content" data-hold>
+        <p class="eyebrow reveal" style="--t: 0.09s">YA DISPONIBLE · {{tag}}</p>
+        <h2 class="reveal" style="--t: 0.18s">Pruébalo hoy.</h2>
+        <div class="command reveal" style="--t: 0.29s"><i>$</i> {{installCommand}}</div>
+        <a class="release-link reveal" style="--t: 0.38s" href="{{releaseUrl}}">{{releaseUrlLabel}}</a>
+      </div>
+      <div class="rail footer"><span class="eyebrow">GITHUB RELEASE</span><span class="pill credit">Generado automáticamente con Devin + HyperFrames</span></div>
+    </div>
+  </section>
+</template>
