@@ -2,166 +2,33 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=1920, height=1080">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{project}} · {{tag}}</title>
   <style>
     :root {
       /* {{palette}} */
-      --line: color-mix(in srgb, var(--muted) 25%, transparent);
-      --mono: ui-monospace, monospace;
-      color: var(--text);
-      font-family: system-ui, sans-serif;
     }
-    * { box-sizing: border-box; }
-    body, h1, h2, h3, p, ul { margin: 0; }
-    body, #release-video { width: 100%; height: 100%; background: var(--background); }
-    #release-video { position: relative; overflow: hidden; }
-    .scene-slot, .scene-slot > section { position: absolute; inset: 0; }
-    .scene-slot > section { display: grid; padding: 74px 112px 62px; }
-    .grid-background {
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(var(--line) 1px, transparent 1px),
-        linear-gradient(90deg, var(--line) 1px, transparent 1px);
-      background-size: 72px 72px;
-      mask-image: linear-gradient(120deg, transparent 26%, #000);
-      opacity: .23;
-    }
-    .glow {
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(ellipse at 78% 48%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 56%);
-      animation: glow 4.5s ease-in-out both;
-    }
-    @keyframes glow {
-      0%, 100% { opacity: .52; }
-      56% { opacity: .93; }
-    }
-    .stage { position: relative; display: grid; grid-template-rows: auto 1fr auto; min-height: 0; }
-    .rail { display: flex; justify-content: space-between; align-items: center; gap: 32px; }
-    .brand, .eyebrow, .meta {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      font: 650 28px/1.25 var(--mono);
-      letter-spacing: .08em;
-    }
-    .eyebrow { color: var(--accent); }
-    .meta { color: var(--muted); }
-    .mark {
-      display: grid;
-      flex: none;
-      place-items: center;
-      width: 58px;
-      height: 58px;
-      border-radius: 16px;
-      background: var(--accent);
-      color: #101510;
-      font: 850 28px/1 var(--mono);
-      letter-spacing: -.05em;
-    }
-    .footer { border-top: 1px solid var(--line); padding-top: 20px; }
-    .hero-content, .outro-content { align-self: center; display: grid; justify-items: start; gap: 25px; }
-    .hero-content { position: relative; z-index: 1; }
-    .pill, .chip {
-      display: inline-flex;
-      align-items: center;
-      width: fit-content;
-      gap: 15px;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 12px 21px;
-      color: var(--accent);
-      font: 650 28px/1 var(--mono);
-      letter-spacing: .06em;
-    }
-    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
-    .hero-content h1, .outro-content h2 {
-      max-width: 1340px;
-      font-size: 166px;
-      font-weight: 850;
-      line-height: 1;
-      letter-spacing: -.085em;
-      overflow-wrap: anywhere;
-    }
-    .hero-line { font-size: 59px; font-weight: 680; line-height: 1.1; letter-spacing: -.045em; }
-    .subline { color: var(--muted); font-size: 33px; line-height: 1.22; }
-    .orbit { position: absolute; right: 128px; top: 247px; width: 536px; height: 536px; }
-    .orbit svg { display: block; width: 100%; height: 100%; }
-    .orbit-ring { transform-origin: center; animation: orbit 4.5s cubic-bezier(.2,.75,.2,1) both; }
-    @keyframes orbit { from { transform: rotate(-45deg); } to { transform: rotate(18deg); } }
-
-    .reveal {
-      animation: rise .54s cubic-bezier(.17,.84,.33,1) both;
-      animation-delay: var(--t, 0s);
-    }
-    @keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: translateY(0); } }
-    .spotlight { align-self: center; display: grid; grid-template-columns: .87fr 1.13fr; align-items: center; gap: 64px; }
-    .feature-copy { display: grid; gap: 26px; }
-    .feature-copy h2, .changes-content h2 { font-size: 104px; line-height: .98; font-weight: 810; letter-spacing: -.076em; }
-    .feature-copy h2 { overflow-wrap: anywhere; }
-    .bullets { display: grid; gap: 19px; padding: 0; list-style: none; }
-    .bullets li { display: grid; grid-template-columns: 24px 1fr; align-items: baseline; gap: 16px; font-size: 32px; line-height: 1.22; color: var(--muted); }
-    .bullets li::before { content: "→"; color: var(--accent); }
-    .demo-card { min-width: 0; border: 1px solid var(--line); border-radius: 32px; background: var(--surface); }
-    .demo-header { min-height: 96px; padding: 0 33px; border-bottom: 1px solid var(--line); }
-    .demo-body { min-height: 416px; display: grid; align-content: center; gap: 22px; padding: 34px; }
-    .waveform { display: flex; height: 154px; align-items: center; justify-content: center; gap: 10px; border-radius: 20px; background: var(--background); }
-    .bar { display: block; width: 10px; height: var(--bar); border-radius: 20px; background: var(--accent); transform-origin: center; animation: wave .82s ease-in-out 8 both; animation-delay: var(--t); }
-    @keyframes wave {
-      0%, 100% { transform: scaleY(.35); opacity: .65; }
-      50% { transform: scaleY(1); opacity: 1; }
-    }
-    .demo-label { color: var(--accent); font: 650 28px/1.2 var(--mono); letter-spacing: .06em; }
-    .preview-bubble {
-      padding: 17px 24px;
-      height: 112px;
-      border-radius: 18px;
-      background: var(--background);
-      overflow: hidden;
-    }
-    .preview-scroll { animation: scroll-preview 5.3s linear 1.05s both; }
-    .preview-line { color: var(--text); font-size: 29px; line-height: 38px; overflow-wrap: anywhere; }
-    @keyframes scroll-preview {
-      0%, 61% { transform: translateY(0); }
-      72%, 100% { transform: translateY(-38px); }
-    }
-    .terminal-body { gap: 16px; }
-    .terminal-prompt { padding: 17px 21px; border-radius: 15px; background: var(--background); color: var(--accent); font: 650 28px/1.2 var(--mono); }
-    .terminal-row { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 14px; padding: 15px 20px; border: 1px solid var(--line); border-radius: 14px; color: var(--text); font-size: 28px; line-height: 1.18; }
-    .terminal-icon { color: var(--accent); font: 650 22px/1.1 var(--mono); }
-
-    .changes-content { align-self: center; display: grid; gap: 37px; }
-    .changes-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 24px; }
-    .change-card { display: grid; min-height: 357px; grid-template-rows: auto auto 1fr auto; gap: 17px; border: 1px solid var(--line); border-radius: 26px; padding: 30px; background: var(--surface); }
-    .change-card:first-child { border-top: 4px solid var(--accent); padding-top: 27px; }
-    .change-card h3 { font-size: 48px; letter-spacing: -.055em; line-height: 1.02; overflow-wrap: anywhere; }
-    .change-card p { font-size: 29px; line-height: 1.25; color: var(--muted); overflow-wrap: anywhere; }
-    .chip { font-size: 28px; letter-spacing: 0; padding: 8px 12px; }
-    .outro-content h2 { font-size: 138px; }
-    .command { max-width: 100%; overflow-wrap: anywhere; padding: 21px 29px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font: 650 39px/1.2 var(--mono); }
-    .command i { color: var(--accent); font-style: normal; }
-    .release-link { max-width: 100%; overflow-wrap: anywhere; color: var(--muted); font: 500 28px/1.2 var(--mono); text-decoration: none; }
-    .credit { max-width: 100%; color: var(--muted); font: 500 28px/1.2 var(--mono); }
-    .outro-mark { position: absolute; right: 144px; top: 312px; width: 370px; height: 370px; border-radius: 96px; font-size: 135px; background: var(--surface); border: 1px solid var(--line); color: var(--accent); }
   </style>
+  <link rel="stylesheet" href="look.css">
 </head>
 <body>
-<div id="release-video" data-composition-id="release-video" data-width="1920" data-height="1080" data-duration="22" data-no-timeline>
-  <div id="mount-hero" class="clip scene-slot" data-composition-id="hero" data-composition-src="compositions/hero.html"
-    data-start="0" data-duration="4.5" data-track-index="0" data-width="1920" data-height="1080"></div>
-
-  <div id="mount-spotlight" class="clip scene-slot" data-composition-id="spotlight" data-composition-src="compositions/spotlight.html"
-    data-start="4.5" data-duration="7" data-track-index="0" data-width="1920" data-height="1080"></div>
-
-  <div id="mount-changelog" class="clip scene-slot" data-composition-id="changelog" data-composition-src="compositions/changelog.html"
-    data-start="11.5" data-duration="6" data-track-index="0" data-width="1920" data-height="1080"></div>
-
-  <div id="mount-outro" class="clip scene-slot" data-composition-id="outro" data-composition-src="compositions/outro.html"
-    data-start="17.5" data-duration="4.5" data-track-index="0" data-width="1920" data-height="1080"></div>
-  <audio id="soundtrack" class="clip" src="soundtrack.wav" data-start="0" data-duration="22" data-track-index="1" data-volume="0.7">
-    <track kind="captions" src="soundtrack.vtt" srclang="es" label="Español">
-  </audio>
-</div>
+  <div id="release-video" class="{{mode}}" data-composition-id="release-video" data-width="1920" data-height="1080" data-duration="25" data-no-timeline>
+    <svg class="stage-art" viewBox="0 0 1920 1080" aria-hidden="true">
+      <title>Órbitas de fondo</title>
+      <path d="M650 1080Q1120 30 1920 156M790 1080Q1220 234 1920 248M930 1080Q1380 395 1920 350"/>
+    </svg>
+    <div class="folio"><span>NOVEDADES DEL PRODUCTO</span><span>{{dateLabel}}</span></div>
+    <header class="brand">
+      <div class="badge">{{project}} · {{tag}}</div>
+      <h1>{{headline}}</h1>
+      <p>{{hook}}</p>
+      <div class="cta"><code>{{installCommand}}</code><small>{{releaseUrlLabel}}</small></div>
+    </header>
+    {{visual}}
+    <audio id="soundtrack" class="clip" src="soundtrack.wav" data-start="0" data-duration="25" data-track-index="1" data-volume="0.93">
+      <track kind="captions" src="soundtrack.vtt" srclang="es" label="Español">
+    </audio>
+    <!-- {{refs}} -->
+  </div>
 </body>
 </html>

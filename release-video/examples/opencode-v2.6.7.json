@@ -6,7 +6,7 @@
   "subtitle": "Tu sesión de código no se queda en el chat.",
   "hook": "De conversación a entregable.",
   "releaseUrl": "https://github.com/anomalyco/opencode/releases/tag/v2.6.7",
-  "installCommand": "opencode",
+  "installCommand": "npm i -g opencode-ai",
   "palette": { "accent": "#8bdcff" },
   "feature": {
     "visual": "terminal",

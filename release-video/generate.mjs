@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -9,9 +9,8 @@ const palette = {
   muted: '#adbfce',
   accent: '#aafb85',
 };
-const duration = 22;
+const duration = 25;
 const fps = 30;
-const scenes = ['hero', 'spotlight', 'changelog', 'outro'];
 const dateFormat = new Intl.DateTimeFormat('es', { dateStyle: 'long', timeZone: 'UTC' });
 
 function escapeHtml(value) {
@@ -82,12 +81,6 @@ function prepareRelease(value) {
     }),
   );
 
-  const bullets = list(feature.bullets, 'feature.bullets', 2, 3).map((line, index) =>
-    escapeHtml(text(line, `feature.bullets[${index}]`, 77)),
-  );
-  const preview = list(feature.preview, 'feature.preview', 3, 3).map((line, index) =>
-    escapeHtml(text(line, `feature.preview[${index}]`, 44)),
-  );
   const changes = list(spec.changes, 'changes', 1, 3).map((entry, index) => {
     const field = `changes[${index}]`;
     const change = object(entry, field);
@@ -117,59 +110,12 @@ function prepareRelease(value) {
     installCommand,
     featureLabel: escapeHtml(text(feature.label, 'feature.label', 25)),
     headline: escapeHtml(text(feature.headline, 'feature.headline', 45)),
-    bullets: bullets
-      .map(
-        (line, index) =>
-          `<li class="reveal" style="--t: ${(0.38 + index * 0.16).toFixed(2)}s">${line}</li>`,
-      )
-      .join(''),
-    visual: visual === 'waveform' ? waveform(preview) : terminal(preview, installCommand),
-    changes: changes
-      .map(
-        ({ kind, title, description, ref }, index) =>
-          `<article class="change-card reveal" style="--t: ${(0.3 + index * 0.18).toFixed(2)}s">
-        <span class="eyebrow">${kind}</span><h3>${title}</h3><p>${description}</p><span class="chip">${ref}</span>
-      </article>`,
-      )
-      .join(''),
+    mode: visual,
+    refs: changes.map(({ ref }) => ref.replaceAll('-', '&#45;')).join(' · '),
   };
 }
 
-function waveform(preview) {
-  const bars = Array.from({ length: 38 }, (_, index) => {
-    const height = 20 + ((index * 47 + index * index * 13) % 96);
-    const time = (0.05 + ((index * 7) % 11) * 0.033).toFixed(3);
-    return `<span class="bar" style="--bar: ${height}px; --t: ${time}s"></span>`;
-  }).join('');
-  const lines = preview
-    .map(
-      (line, index) =>
-        `<p class="preview-line reveal" style="--t: ${(1.05 + index * 1.65).toFixed(2)}s">${line}</p>`,
-    )
-    .join('');
-  return `<div class="demo-body">
-    <div class="waveform" aria-hidden="true">${bars}</div>
-    <p class="demo-label">● ESCUCHANDO</p>
-    <div class="preview-bubble" data-layout-allow-overflow><div class="preview-scroll">${lines}</div></div>
-  </div>`;
-}
-
-function terminal(preview, command) {
-  const icons = ['↗', '{}', '&lt;/&gt;'];
-  return `<div class="demo-body terminal-body">
-    <p class="terminal-prompt">$ ${command}</p>
-    ${preview
-      .map(
-        (line, index) =>
-          `<div class="terminal-row reveal" style="--t: ${(1.22 + index * 0.91).toFixed(2)}s">
-        <span class="terminal-icon" aria-hidden="true" data-layout-ignore>${icons[index]}</span><span>${line}</span>
-      </div>`,
-      )
-      .join('')}
-  </div>`;
-}
-
-function soundtrack() {
+function soundtrack(visual) {
   const rate = 44100;
   const frames = rate * duration;
   const pcm = Buffer.alloc(44 + frames * 2);
@@ -186,33 +132,80 @@ function soundtrack() {
   pcm.write('data', 36);
   pcm.writeUInt32LE(frames * 2, 40);
 
+  const effects =
+    visual === 'waveform'
+      ? [
+          [0.17, 'air'],
+          [3, 'tap'],
+          [3.2, 'air'],
+          [13.5, 'tap'],
+          [14.5, 'tap'],
+          [14.77, 'chime'],
+          [19.9, 'air'],
+        ]
+      : [
+          [0.2, 'air'],
+          [3.35, 'tap'],
+          [3.55, 'air'],
+          [5.05, 'tap'],
+          [5.4, 'chime'],
+          [7.05, 'tap'],
+          [7.55, 'chime'],
+          [12, 'air'],
+          [15.3, 'tap'],
+          [17.4, 'tap'],
+          [19, 'air'],
+        ];
   const chords = [
-    [110, 164.81, 220, 261.63],
-    [98, 146.83, 196, 246.94],
-    [87.31, 130.81, 174.61, 220],
-    [82.41, 123.47, 164.81, 207.65],
+    [73.42, 146.83, 220, 293.66],
+    [65.41, 130.81, 196, 261.63],
+    [55, 110, 164.81, 220],
+    [49, 98, 146.83, 196],
   ];
-  const boundaries = [0, 4.5, 11.5, 17.5];
   const tau = Math.PI * 2;
+  const sine = (cycles) => Math.sin(tau * cycles);
+  let seed = 7391;
+  let previous = 0;
   for (let frame = 0; frame < frames; frame += 1) {
-    const time = frame / rate;
-    const section = time < 4.5 ? 0 : time < 11.5 ? 1 : time < 17.5 ? 2 : 3;
-    const age = time - boundaries[section];
-    const end = (boundaries[section + 1] ?? duration) - time;
-    const fade = Math.min(1, age * 5, end * 4);
-    const chord = chords[section];
-    const bed =
-      Math.sin(tau * chord[0] * time) * 0.105 +
-      Math.sin(tau * chord[1] * time) * 0.052 +
-      Math.sin(tau * chord[2] * time) * 0.038;
-    const beat = age % 0.375;
-    const step = Math.floor(age / 0.375) % chord.length;
-    const note =
-      Math.sin(tau * 2 * chord[step] * beat) *
-      Math.min(1, beat * 100) *
-      Math.exp(-beat * 12) *
-      0.095;
-    pcm.writeInt16LE(Math.round((bed + note) * fade * 32767), 44 + frame * 2);
+    const t = frame / rate;
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const white = seed / 2147483648 - 1;
+    const noise = white - previous;
+    previous = white;
+    const step = Math.floor(t / 0.25);
+    const beat = t % 0.5;
+    const eighth = t % 0.25;
+    const chord = chords[Math.floor(step / 16) % chords.length];
+    const pluck =
+      sine(chord[(step * 3) % chord.length] * eighth) *
+      Math.exp(-eighth * 16) *
+      Math.min(1, eighth * 150);
+    const kick = sine(46 * beat + 0.85 * (1 - Math.exp(-beat * 36))) * Math.exp(-beat * 18);
+    const hat = noise * Math.exp(-eighth * 48) * Math.min(1, eighth * 230);
+    const bass = sine(chord[0] * t) * (0.58 - 0.28 * sine(2 * t));
+    const bed = 0.142 * kick + 0.08 * bass + 0.057 * pluck + 0.035 * hat;
+    let fx = 0;
+    for (const [start, kind] of effects) {
+      const age = t - start;
+      if (age < 0 || age >= 0.75) continue;
+      if (kind === 'air') {
+        fx +=
+          (noise * 0.06 + sine(140 * age + 215 * age * age) * 0.082) *
+          Math.sin((Math.PI * age) / 0.75) ** 2;
+      } else if (kind === 'tap') {
+        fx +=
+          (sine(950 * age - 1300 * age * age) * 0.21 + noise * 0.095) *
+          Math.exp(-age * 64) *
+          Math.min(1, age * 450);
+      } else {
+        fx += sine(783.99 * age) * 0.13 * Math.exp(-age * 9) * Math.min(1, age * 145);
+        const tail = age - 0.085;
+        if (tail > 0)
+          fx += sine(1174.66 * tail) * 0.1 * Math.exp(-tail * 7) * Math.min(1, tail * 145);
+      }
+    }
+    const fade = Math.min(1, t * 12, (duration - t) * 2);
+    pcm.writeInt16LE(Math.round((bed + fx) * fade * 32767), 44 + frame * 2);
   }
   return pcm;
 }
@@ -228,20 +221,20 @@ async function main() {
   }
 
   const spec = prepareRelease(JSON.parse(await readFile(values.input, 'utf8')));
-  const templates = ['index.html', ...scenes.map((scene) => `compositions/${scene}.html`)];
-  const html = await Promise.all(
-    templates.map(async (path) => {
-      const template = await readFile(new URL(path, import.meta.url), 'utf8');
-      const content = template.replace(
-        /\/\*\s*\{\{(palette)\}\}\s*\*\/|\{\{(\w+)\}\}/g,
-        (_, css, slot) => {
-          const key = css ?? slot;
-          if (!Object.hasOwn(spec, key)) throw new Error(`Campo de plantilla desconocido: ${key}`);
-          return spec[key];
-        },
-      );
-      return { path, content };
-    }),
+  const template = await readFile(new URL('index.html', import.meta.url), 'utf8');
+  const composition = spec.mode === 'waveform' ? 'pocket' : 'opencode';
+  const visual = await readFile(
+    new URL(`compositions/${composition}.html`, import.meta.url),
+    'utf8',
+  );
+  const slots = { ...spec, visual };
+  const html = template.replace(
+    /\/\*\s*\{\{(palette)\}\}\s*\*\/|\{\{(\w+)\}\}/g,
+    (_, css, slot) => {
+      const key = css ?? slot;
+      if (!Object.hasOwn(slots, key)) throw new Error(`Campo de plantilla desconocido: ${key}`);
+      return slots[key];
+    },
   );
   const config = {
     $schema: 'https://hyperframes.heygen.com/schema/hyperframes.json',
@@ -251,13 +244,20 @@ async function main() {
     private: true,
     scripts: { render: `npx --yes hyperframes@0.10.73 render --fps ${fps}` },
   };
-  await mkdir(join(values.output, 'compositions'), { recursive: true });
+  await mkdir(join(values.output, 'assets'), { recursive: true });
+  if (composition === 'pocket') {
+    await copyFile(
+      new URL('assets/pocket.mp4', import.meta.url),
+      join(values.output, 'assets/pocket.mp4'),
+    );
+  }
   await Promise.all([
-    ...html.map(({ path, content }) => writeFile(join(values.output, path), content)),
-    writeFile(join(values.output, 'soundtrack.wav'), soundtrack()),
+    writeFile(join(values.output, 'index.html'), html),
+    copyFile(new URL('look.css', import.meta.url), join(values.output, 'look.css')),
+    writeFile(join(values.output, 'soundtrack.wav'), soundtrack(spec.mode)),
     writeFile(
       join(values.output, 'soundtrack.vtt'),
-      'WEBVTT\n\n00:00:00.000 --> 00:00:22.000\n[Música instrumental]\n',
+      'WEBVTT\n\n00:00:00.000 --> 00:00:25.000\n[Música instrumental y sonidos de interfaz]\n',
     ),
     writeFile(join(values.output, 'hyperframes.json'), `${JSON.stringify(config, null, 2)}\n`),
     writeFile(join(values.output, 'package.json'), `${JSON.stringify(project, null, 2)}\n`),

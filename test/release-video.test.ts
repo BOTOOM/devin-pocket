@@ -29,27 +29,34 @@ describe('release video generator', () => {
   }
 
   it.each([
-    [pocket, 'waveform', '6c7609b'],
-    [opencode, 'terminal-row', '#74448'],
+    [pocket, 'pocket-recording', '6c7609b'],
+    [opencode, 'desktop-shell', '#74448'],
   ])('generates a self-contained %s composition', async (example, visual, ref) => {
     const result = generate(fileURLToPath(example));
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     const html = await readFile(join(output, 'index.html'), 'utf8');
-    expect(html).toMatch(/data-width="1920"\s+data-height="1080"\s+data-duration="22"/);
-    const scenes = await Promise.all(
-      ['hero', 'spotlight', 'changelog', 'outro'].map((name) =>
-        readFile(join(output, 'compositions', `${name}.html`), 'utf8'),
-      ),
-    );
-    const content = [html, ...scenes].join('\n');
-    expect(content).toContain(`class="${visual}`);
+    expect(html).toMatch(/data-width="1920"\s+data-height="1080"\s+data-duration="25"/);
+    const css = await readFile(join(output, 'look.css'), 'utf8');
+    const content = [html, css].join('\n');
+    expect(content).toContain(visual);
     expect(content).toContain(ref);
     expect(content).not.toMatch(/\{\{\w+\}\}/);
     expect(content).not.toMatch(/src="https?:/);
     const audio = await readFile(join(output, 'soundtrack.wav'));
     expect(audio.toString('ascii', 0, 4)).toBe('RIFF');
-    expect(audio.readUInt32LE(40)).toBe(44100 * 22 * 2);
+    expect(audio.readUInt32LE(40)).toBe(44100 * 25 * 2);
+    if (example === pocket) {
+      expect(html).toContain('Auto-scroll al final');
+      const recording = await readFile(join(output, 'assets', 'pocket.mp4'));
+      expect(recording.toString('ascii', 4, 8)).toBe('ftyp');
+    } else {
+      expect(html).toContain('Exportar sesión');
+      expect(html).toContain('Lector de pantalla');
+      await expect(readFile(join(output, 'assets', 'pocket.mp4'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    }
     expect(
       JSON.parse(await readFile(join(output, 'package.json'), 'utf8')).scripts.render,
     ).toContain('--fps 30');
@@ -62,7 +69,7 @@ describe('release video generator', () => {
     await writeFile(input, JSON.stringify(spec));
     const result = generate(input);
     expect(result.status).toBe(0);
-    const html = await readFile(join(output, 'compositions', 'hero.html'), 'utf8');
+    const html = await readFile(join(output, 'index.html'), 'utf8');
     expect(html).toContain('&lt;script&gt;{{project}}&lt;/script&gt; &amp; listo');
   });
 
