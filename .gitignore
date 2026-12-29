@@ -7,3 +7,5 @@ test-results
 .DS_Store
 
 *.tgz
+/release-video/out/
+/release-video/assets/

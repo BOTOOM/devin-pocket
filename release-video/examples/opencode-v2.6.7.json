@@ -1,0 +1,42 @@
+{
+  "project": "OpenCode",
+  "initials": "OC",
+  "tag": "v2.6.7",
+  "date": "2026-12-22",
+  "subtitle": "Tu sesión de código no se queda en el chat.",
+  "hook": "De conversación a entregable.",
+  "releaseUrl": "https://github.com/anomalyco/opencode/releases/tag/v2.6.7",
+  "installCommand": "npm i -g opencode-ai",
+  "palette": { "accent": "#8bdcff" },
+  "feature": {
+    "visual": "terminal",
+    "label": "Flujo de trabajo",
+    "headline": "Tu sesión, lista para compartir.",
+    "bullets": [
+      "Exporta la conversación como Markdown o JSON.",
+      "Previsualiza HTML local sin salir de Archivos.",
+      "Más modelos admiten el modo Persistente."
+    ],
+    "preview": ["Exportar sesión", "Markdown · JSON", "Vista previa HTML"]
+  },
+  "changes": [
+    {
+      "kind": "Novedad",
+      "title": "Exporta tu sesión",
+      "description": "Lleva la conversación a Markdown o JSON desde Desktop o Web.",
+      "ref": "#74448"
+    },
+    {
+      "kind": "Novedad",
+      "title": "HTML en Archivos",
+      "description": "Previsualiza HTML local sin salir del panel.",
+      "ref": "#72714"
+    },
+    {
+      "kind": "Accesibilidad",
+      "title": "Modo lector de pantalla",
+      "description": "Actívalo, desactívalo o deja que se ajuste automáticamente.",
+      "ref": "#74793"
+    }
+  ]
+}

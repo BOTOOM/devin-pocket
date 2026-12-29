@@ -28,6 +28,8 @@ jobs:
     concurrency:
       group: release-${{ github.ref }}
       cancel-in-progress: false
+    outputs:
+      published_tag: ${{ steps.publish.outputs.published_tag }}
     permissions:
       contents: write
       issues: write
@@ -43,6 +45,30 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec semantic-release
+      - name: Publish with semantic-release
+        id: publish
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFile } from 'node:fs/promises';
+          import semanticRelease from 'semantic-release';
+
+          const result = await semanticRelease();
+          if (result.nextRelease && result.releases.some(
+            ({ pluginName, id }) => pluginName === '@semantic-release/github' && id,
+          )) {
+            await appendFile(process.env.GITHUB_OUTPUT, `published_tag=${result.nextRelease.gitTag}\n`);
+          }
+          NODE
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  release-video:
+    needs: release
+    if: needs.release.outputs.published_tag != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-video.yml
+    with:
+      published_tag: ${{ needs.release.outputs.published_tag }}
+    secrets:
+      DEVIN_RELEASE_WEBHOOK_URL: ${{ secrets.DEVIN_RELEASE_WEBHOOK_URL }}
+      DEVIN_RELEASE_WEBHOOK_SECRET: ${{ secrets.DEVIN_RELEASE_WEBHOOK_SECRET }}
