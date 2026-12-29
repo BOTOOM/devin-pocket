@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=WIDTH, height=HEIGHT">
+<script src="assets/gsap.min.js"></script>
+<style>/*styles*/</style>
+</head>
+<body>
+<div id="root" class="FORMAT" data-composition-id="pocket" data-start="0" data-duration="20" data-width="WIDTH" data-height="HEIGHT">
+  <div class="clip" id="table" data-start="0" data-duration="20" data-track-index="0">
+    <div id="light"></div>
+    <div id="latte" data-layout-allow-overflow><img src="assets/latte.webp" alt=""></div>
+    <!--bills-->
+    <div id="grain"></div>
+  </div>
+  <div class="clip" id="device" data-start="2.5" data-duration="17.5" data-track-index="1">
+    <div id="phone" data-layout-allow-overflow>
+      <div class="glass" data-layout-allow-overflow>
+        <div id="screen" data-layout-allow-overflow>
+          <!--screens-->
+          <div id="level"><!--levels--></div>
+          <div class="tap" id="mic"></div><div class="tap" id="stop"></div><div class="tap" id="send"></div>
+          <svg aria-hidden="true" id="mark" viewBox="0 0 145 15"><path pathLength="1" d="M4 10Q72 3 140 9"/></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="clip" id="words" data-start="0" data-duration="20" data-track-index="2">
+    <div id="hook" class="copy">
+      <div>Un café.</div>
+      <div class="blue">Dos cobros.</div>
+      <svg aria-hidden="true" class="underline" viewBox="0 0 710 52"><path pathLength="1" d="M14 40Q295 -3 681 19Q694 21 690 25L456 40"/></svg>
+    </div>
+    <div id="ask" class="copy">
+      <div>Díctale el</div><div>cambio</div><div>a <span class="blue">Devin.</span></div>
+      <div class="sub">Desde tu celular.</div>
+    </div>
+    <div id="voice" class="copy">
+      <svg aria-hidden="true" id="signal" viewBox="0 0 590 110"><!--bars--></svg>
+      <div><span>«Evita</span> <span>cobros</span></div>
+      <div><span>dobles</span> <span>al</span> <span>tocar</span></div>
+      <div><span class="blue">Pagar</span> <span>dos</span> <span>veces».</span></div>
+    </div>
+    <div id="review" class="copy">
+      <div>Tu voz,</div><div>en <span class="blue">texto.</span></div>
+      <div class="sub">Aún no se ha enviado.</div>
+    </div>
+    <div id="edit" class="copy">
+      <div>¿Falta algo?</div><div class="blue">Añádelo.</div>
+    </div>
+    <div id="ready" class="copy">
+      <div>Tú decides</div><div><span class="blue">cuándo</span></div><div>enviar.</div>
+    </div>
+    <div id="identity"><img src="assets/icon.svg" alt="">Devin Pocket</div>
+    <div id="outro" class="copy">
+      <div>Devin Pocket</div>
+      <div class="sub">Dicta tu próxima tarea.</div>
+      <div class="url">devin-pocket.edwardiaz.dev</div>
+    </div>
+    <div id="seal"><img src="assets/icon.svg" alt=""></div>
+    <div id="strip"><b>Devin Pocket</b><span>v0.25.0</span></div>
+    <svg aria-hidden="true" id="arrow" viewBox="0 0 396 198">
+      <path pathLength="1" d="M11 178C254 194 223 63 159 101C100 138 243 199 363 17M307 29L366 14L370 73"/>
+    </svg>
+  </div>
+  <!-- biome-ignore lint/a11y/useMediaCaption: Instrumental, no dialogue. -->
+  <audio id="score" src="assets/music.wav" data-start="0" data-duration="20" data-track-index="3" data-volume="0.84"></audio>
+  <!-- biome-ignore lint/a11y/useMediaCaption: Instrumental, no dialogue. -->
+  <audio id="foley" src="assets/fx.wav" data-start="0" data-duration="20" data-track-index="4" data-volume="0.92"></audio>
+</div>
+<script>/*camera*/</script>
+</body></html>
