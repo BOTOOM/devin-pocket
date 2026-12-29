@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -26,48 +26,39 @@ describe('release video generator', () => {
     await rm(workspace, { recursive: true, force: true });
   });
 
-  function generate(input: string) {
-    return spawnSync(process.execPath, [generator, '--input', input, '--output', output], {
+  function generate(input: string, ...args: string[]) {
+    return spawnSync(process.execPath, [generator, '--input', input, '--output', output, ...args], {
       encoding: 'utf8',
     });
   }
 
-  it.each([
-    [pocket, 'pocket-recording', '6c7609b'],
-    [opencode, 'desktop-shell', '#74448'],
-  ])('generates a self-contained %s composition', async (example, visual, ref) => {
-    const result = generate(fileURLToPath(example));
+  it('generates a self-contained OpenCode composition', async () => {
+    const result = generate(fileURLToPath(opencode));
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     const html = await readFile(join(output, 'index.html'), 'utf8');
     expect(html).toMatch(/data-width="1920"\s+data-height="1080"\s+data-duration="25"/);
     const css = await readFile(join(output, 'look.css'), 'utf8');
     const content = [html, css].join('\n');
-    expect(content).toContain(visual);
-    expect(content).toContain(ref);
+    expect(content).toContain('desktop-shell');
+    expect(content).toContain('#74448');
     expect(content).not.toMatch(/\{\{\w+\}\}/);
     expect(content).not.toMatch(/src="https?:/);
     const audio = await readFile(join(output, 'soundtrack.wav'));
     expect(audio.toString('ascii', 0, 4)).toBe('RIFF');
     expect(audio.readUInt32LE(40)).toBe(44100 * 25 * 2);
-    if (example === pocket) {
-      expect(html).toContain('Auto-scroll al final');
-      const recording = await readFile(join(output, 'assets', 'pocket.mp4'));
-      expect(recording.toString('ascii', 4, 8)).toBe('ftyp');
-    } else {
-      expect(html).toContain('Exportar sesión');
-      expect(html).toContain('Lector de pantalla');
-      await expect(readFile(join(output, 'assets', 'pocket.mp4'))).rejects.toMatchObject({
-        code: 'ENOENT',
-      });
-    }
+    expect(html).toContain('Exportar sesión');
+    expect(html).toContain('Lector de pantalla');
+    await expect(readFile(join(output, 'assets', 'pocket.mp4'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
     expect(
       JSON.parse(await readFile(join(output, 'package.json'), 'utf8')).scripts.render,
     ).toContain('--fps 30');
   });
 
   it('escapes release copy, including literal template delimiters', async () => {
-    const spec = JSON.parse(await readFile(pocket, 'utf8'));
+    const spec = JSON.parse(await readFile(opencode, 'utf8'));
     const input = join(workspace, 'spec.json');
     spec.hook = '<script>{{project}}</script> & listo';
     await writeFile(input, JSON.stringify(spec));
@@ -75,6 +66,47 @@ describe('release video generator', () => {
     expect(result.status).toBe(0);
     const html = await readFile(join(output, 'index.html'), 'utf8');
     expect(html).toContain('&lt;script&gt;{{project}}&lt;/script&gt; &amp; listo');
+  });
+
+  it.each(['landing', 'vertical'])(
+    'captures, builds, then copies the %s Pocket project',
+    async (format) => {
+      const cwd = join(workspace, 'promo', 'dictation');
+      await mkdir(cwd, { recursive: true });
+      await writeFile(join(workspace, 'package.json'), '{"version":"0.25.0"}');
+      await writeFile(
+        join(cwd, 'capture.mjs'),
+        `
+      import fs from 'node:fs';
+      fs.writeFileSync('capture.txt', 'real-ui fixture');
+    `,
+      );
+      await writeFile(
+        join(cwd, 'build.mjs'),
+        `
+      import fs from 'node:fs';
+      for (const format of ['landing', 'vertical']) {
+        fs.mkdirSync('dist/' + format + '/assets', { recursive: true });
+        fs.writeFileSync('dist/' + format + '/index.html', format);
+        fs.copyFileSync('capture.txt', 'dist/' + format + '/assets/capture.txt');
+      }
+    `,
+      );
+      const args = format === 'landing' ? [] : ['--format', format];
+      const result = generate(fileURLToPath(pocket), '--promo-root', workspace, ...args);
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      expect(await readFile(join(output, 'index.html'), 'utf8')).toBe(format);
+      expect(await readFile(join(output, 'assets', 'capture.txt'), 'utf8')).toBe('real-ui fixture');
+    },
+  );
+
+  it('explains how to generate Pocket without bundled promo sources', async () => {
+    expect(generate(fileURLToPath(pocket), '--promo-root', workspace)).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining('Usa --promo-root con el checkout del PR #46.'),
+    });
+    await expect(readFile(join(output, 'index.html'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('rejects empty changes and unsafe URLs without creating an output', async () => {

@@ -1,5 +1,7 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { access, copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const palette = {
@@ -115,7 +117,7 @@ function prepareRelease(value) {
   };
 }
 
-function soundtrack(visual) {
+function soundtrack() {
   const rate = 44100;
   const frames = rate * duration;
   const pcm = Buffer.alloc(44 + frames * 2);
@@ -132,30 +134,19 @@ function soundtrack(visual) {
   pcm.write('data', 36);
   pcm.writeUInt32LE(frames * 2, 40);
 
-  const effects =
-    visual === 'waveform'
-      ? [
-          [0.17, 'air'],
-          [3, 'tap'],
-          [3.2, 'air'],
-          [13.5, 'tap'],
-          [14.5, 'tap'],
-          [14.77, 'chime'],
-          [19.9, 'air'],
-        ]
-      : [
-          [0.2, 'air'],
-          [3.35, 'tap'],
-          [3.55, 'air'],
-          [5.05, 'tap'],
-          [5.4, 'chime'],
-          [7.05, 'tap'],
-          [7.55, 'chime'],
-          [12, 'air'],
-          [15.3, 'tap'],
-          [17.4, 'tap'],
-          [19, 'air'],
-        ];
+  const effects = [
+    [0.2, 'air'],
+    [3.35, 'tap'],
+    [3.55, 'air'],
+    [5.05, 'tap'],
+    [5.4, 'chime'],
+    [7.05, 'tap'],
+    [7.55, 'chime'],
+    [12, 'air'],
+    [15.3, 'tap'],
+    [17.4, 'tap'],
+    [19, 'air'],
+  ];
   const chords = [
     [73.42, 146.83, 220, 293.66],
     [65.41, 130.81, 196, 261.63],
@@ -210,23 +201,58 @@ function soundtrack(visual) {
   return pcm;
 }
 
+async function generatePocket(spec, { format = 'landing', output, 'promo-root': root }) {
+  if (spec.tag !== 'v0.25.0') {
+    throw new Error('El anuncio de dictado está preparado únicamente para v0.25.0.');
+  }
+  if (format !== 'landing' && format !== 'vertical') {
+    throw new Error('--format: elige landing o vertical.');
+  }
+  const checkout = root ? resolve(root) : fileURLToPath(new URL('../', import.meta.url));
+  const cwd = join(checkout, 'promo', 'dictation');
+  for (const entry of ['capture.mjs', 'build.mjs']) {
+    try {
+      await access(join(cwd, entry));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      throw new Error(
+        'No se encontró promo/dictation. Usa --promo-root con el checkout del PR #46.',
+      );
+    }
+  }
+  const { version } = JSON.parse(await readFile(join(checkout, 'package.json'), 'utf8'));
+  if (`v${version}` !== spec.tag) {
+    throw new Error(`La app del checkout de promo debe ser ${spec.tag}; se encontró v${version}.`);
+  }
+  for (const entry of ['capture.mjs', 'build.mjs']) {
+    execFileSync(process.execPath, [entry], { cwd, stdio: 'inherit' });
+  }
+  await cp(join(cwd, 'dist', format), resolve(output), { recursive: true });
+  console.log(`Proyecto HyperFrames generado: ${output}`);
+}
+
 async function main() {
   const { values } = parseArgs({
-    options: { input: { type: 'string' }, output: { type: 'string' } },
+    options: {
+      input: { type: 'string' },
+      output: { type: 'string' },
+      format: { type: 'string' },
+      'promo-root': { type: 'string' },
+    },
   });
   if (!values.input || !values.output) {
     throw new Error(
-      'Uso: node release-video/generate.mjs --input <release.json> --output <directorio>',
+      'Uso: node release-video/generate.mjs --input <release.json> --output <directorio> [--promo-root <checkout>] [--format landing|vertical]',
     );
   }
 
   const spec = prepareRelease(JSON.parse(await readFile(values.input, 'utf8')));
+  if (spec.mode === 'waveform') return generatePocket(spec, values);
+  if (values.format !== undefined || values['promo-root'] !== undefined) {
+    throw new Error('--promo-root y --format solo aplican al anuncio de Devin Pocket.');
+  }
   const template = await readFile(new URL('index.html', import.meta.url), 'utf8');
-  const composition = spec.mode === 'waveform' ? 'pocket' : 'opencode';
-  const visual = await readFile(
-    new URL(`compositions/${composition}.html`, import.meta.url),
-    'utf8',
-  );
+  const visual = await readFile(new URL('compositions/opencode.html', import.meta.url), 'utf8');
   const slots = { ...spec, visual };
   const html = template.replace(
     /\/\*\s*\{\{(palette)\}\}\s*\*\/|\{\{(\w+)\}\}/g,
@@ -245,16 +271,10 @@ async function main() {
     scripts: { render: `npx --yes hyperframes@0.10.73 render --fps ${fps}` },
   };
   await mkdir(join(values.output, 'assets'), { recursive: true });
-  if (composition === 'pocket') {
-    await copyFile(
-      new URL('assets/pocket.mp4', import.meta.url),
-      join(values.output, 'assets/pocket.mp4'),
-    );
-  }
   await Promise.all([
     writeFile(join(values.output, 'index.html'), html),
     copyFile(new URL('look.css', import.meta.url), join(values.output, 'look.css')),
-    writeFile(join(values.output, 'soundtrack.wav'), soundtrack(spec.mode)),
+    writeFile(join(values.output, 'soundtrack.wav'), soundtrack()),
     writeFile(
       join(values.output, 'soundtrack.vtt'),
       'WEBVTT\n\n00:00:00.000 --> 00:00:25.000\n[Música instrumental y sonidos de interfaz]\n',

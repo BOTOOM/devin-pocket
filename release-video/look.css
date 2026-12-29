@@ -58,21 +58,6 @@ body {
 .folio span:first-child {
   color: var(--accent);
 }
-:where(.waveform) .folio span:last-child {
-  animation: date 25s both;
-}
-@keyframes date {
-  0%,
-  11%,
-  87%,
-  100% {
-    opacity: 1;
-  }
-  15%,
-  81% {
-    opacity: 0;
-  }
-}
 @keyframes desktop-brand {
   0% {
     opacity: 0;
@@ -100,13 +85,9 @@ body {
   top: 295px;
   width: 540px;
   z-index: 2;
-  animation: brand 25s both;
+  animation: desktop-brand 25s both;
 }
-.terminal .brand {
-  animation-name: desktop-brand;
-}
-.badge,
-.callout {
+.badge {
   display: inline-block;
   border-radius: 100px;
   background: var(--surface);
@@ -153,121 +134,6 @@ h1 {
   position: absolute;
   perspective: 1700px;
 }
-.phone {
-  left: 1050px;
-  top: 84px;
-  width: 570px;
-  height: 912px;
-  transform-origin: 50% 80%;
-  animation: phone 25s both;
-}
-.phone-shell {
-  position: absolute;
-  inset: 0;
-  border-radius: 64px;
-  padding: 19px;
-  background: linear-gradient(120deg, #869482, #222a23 22%, #090d0a 73%, #657063);
-  box-shadow:
-    0 42px 110px #000b,
-    inset 0 0 0 3px #ffffff45;
-}
-.phone-screen {
-  height: 100%;
-  border-radius: 46px;
-  overflow: hidden;
-  background: #111412;
-}
-.phone-screen video {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.phone-camera {
-  position: absolute;
-  top: 21px;
-  left: 50%;
-  width: 74px;
-  height: 10px;
-  translate: -50%;
-  border-radius: 12px;
-  background: #050705;
-}
-.annotations {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 3;
-  animation: notes 25s both;
-}
-.callout {
-  position: absolute;
-  right: 1128px;
-  animation: appear 0.55s ease-out var(--at) both;
-}
-.callout svg {
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  width: 95px;
-  fill: var(--accent);
-  stroke: var(--accent);
-}
-.callout.one {
-  top: 594px;
-}
-.callout.two {
-  top: 662px;
-}
-.callout.three {
-  top: 730px;
-}
-@keyframes phone {
-  0% {
-    opacity: 0;
-    transform: translate(300px, 80px) rotate(-9deg) rotateY(-31deg) scale(0.84);
-  }
-  3% {
-    opacity: 1;
-  }
-  10%,
-  12% {
-    transform: translate(0, 0) rotate(-3deg) rotateY(-11deg) scale(1);
-  }
-  18%,
-  57% {
-    transform: translate(-39px, -104px) rotate(0deg) rotateY(0deg) scale(1.84);
-  }
-  65%,
-  78% {
-    transform: translate(-60px, 204px) rotate(0deg) rotateY(0deg) scale(1.32);
-  }
-  88%,
-  100% {
-    transform: translate(140px, 0) rotate(-5deg) rotateY(-13deg) scale(0.94);
-  }
-}
-@keyframes brand {
-  0% {
-    opacity: 0;
-    transform: translateY(36px);
-  }
-  6%,
-  12% {
-    opacity: 1;
-    transform: none;
-  }
-  18%,
-  77% {
-    opacity: 0;
-    transform: translateY(-22px);
-  }
-  87%,
-  100% {
-    opacity: 1;
-    transform: none;
-  }
-}
 @keyframes cta {
   0%,
   81% {
@@ -278,16 +144,6 @@ h1 {
   100% {
     opacity: 1;
     transform: none;
-  }
-}
-@keyframes notes {
-  0%,
-  51% {
-    opacity: 1;
-  }
-  55%,
-  100% {
-    opacity: 0;
   }
 }
 @keyframes appear {

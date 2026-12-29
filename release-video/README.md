@@ -1,29 +1,44 @@
 # Del release al video
 
-Los dos ejemplos generan promos de 25 segundos en español, en un solo plano continuo. Devin Pocket usa una captura de v0.25.0 en un marco de teléfono: la interfaz, el desplazamiento y el envío son reales; el micrófono, el reconocimiento local y el agente reciben datos de prueba. OpenCode es una recreación de los flujos de Desktop de v2.6.7. La exportación se muestra desde el menú: `/export` sigue exportando a JSON, no a los dos formatos.
+El anuncio de Devin Pocket v0.25.0, **Un café, dos cobros**, dura 20 segundos. La interfaz del teléfono es real: se activa el micrófono, se detiene el dictado, se edita el borrador y se envía al agente. La señal de audio, el reconocedor y el agente usan datos de prueba, sin cuenta ni micrófono físico. El cierre indica que Devin está trabajando, no que haya resuelto el encargo.
 
-## Generación local
+## Regenerar Devin Pocket v0.25.0
 
-Con Node.js 22+, FFmpeg y acceso a npm, desde la raíz del repo:
+La fuente vive en `promo/dictation/` ([PR #46](https://github.com/BOTOOM/devin-pocket/pull/46)). El generador usa ese directorio si está en el mismo checkout. Mientras los borradores estén separados, prepara un checkout aparte de ese PR y pásalo con `--promo-root`. No hace falta copiar la fuente, los renders ni las capturas de un checkout a otro.
+
+En el checkout del anuncio, con Node 24, pnpm 12.6.0, curl y FFmpeg:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm run build
+```
+
+Desde la raíz del checkout de este flujo:
 
 ```bash
 node release-video/generate.mjs \
   --input release-video/examples/devin-pocket-v0.25.0.json \
-  --output release-video/out/devin-pocket-v0.25.0
-npx --yes hyperframes@0.10.73 check release-video/out/devin-pocket-v0.25.0
-npx --yes hyperframes@0.10.73 render release-video/out/devin-pocket-v0.25.0 \
-  --fps 30 --output release-video/out/devin-pocket-v0.25.0.mp4
+  --promo-root /ruta/al/checkout-del-pr-46 \
+  --format landing --output release-video/out/devin-pocket-v0.25.0
+npx --yes hyperframes@0.9.100 check release-video/out/devin-pocket-v0.25.0
+npx --yes hyperframes@0.9.100 render release-video/out/devin-pocket-v0.25.0 \
+  --fps 30 --quality delivery --output "$PWD/release-video/out/devin-pocket-v0.25.0.mp4"
 ```
 
-Para OpenCode, cambia el nombre del ejemplo y de la salida a `opencode-v2.6.7`. El generador copia los recursos locales y sintetiza la música y los sonidos de interfaz. Puedes editar el resultado en HyperFrames Studio sin descargas de fuentes ni otros recursos durante el render. La opción `--fps 30` fija la cadencia de salida. Para otro release, adapta primero los puntos de interacción y reemplaza la grabación o la maqueta correspondiente: cambiar el JSON no vuelve a grabar una app.
+Cambia a `--format vertical` y usa otro nombre de salida para el anuncio de 1080 × 1920. El flujo ejecuta `promo/dictation/capture.mjs` y `build.mjs`; el proyecto resultante se puede abrir en HyperFrames Studio. El ejemplo selecciona una coreografía específica de v0.25.0: para cambiar textos, animación o puntos de interacción, edita la fuente del anuncio, no el JSON. Si Linux muestra fondos incompletos, configura `HYPERFRAMES_BROWSER_PATH` con la ruta absoluta a `promo/dictation/cpu-chromium.sh` de ese checkout.
 
-Para volver a capturar Pocket, construye el producto con `pnpm run build`, instala Chromium para Playwright si todavía no está disponible e inicia la app local con el agente de prueba:
+## Ejemplo independiente de OpenCode
+
+OpenCode es una recreación de los flujos de Desktop de v2.6.7 en un promo de 25 segundos. La exportación se muestra desde el menú: `/export` sigue exportando a JSON, no a ambos formatos. Este ejemplo no requiere el checkout del anuncio de Pocket.
 
 ```bash
-DEVIN_POCKET_AGENT='node --import tsx test/fake-agent.ts' FAKE_AGENT_AUTHED=1 \
-  node bin/devin-pocket.mjs start --port 7801 --foreground --no-open
-# En otra terminal, desde la raíz:
-node release-video/capture-pocket.mjs release-video/assets/pocket.mp4
+node release-video/generate.mjs \
+  --input release-video/examples/opencode-v2.6.7.json \
+  --output release-video/out/opencode-v2.6.7
+npx --yes hyperframes@0.10.73 check release-video/out/opencode-v2.6.7
+npx --yes hyperframes@0.10.73 render release-video/out/opencode-v2.6.7 \
+  --fps 30 --output release-video/out/opencode-v2.6.7.mp4
 ```
 
 ## GitHub Actions → Devin → HyperFrames

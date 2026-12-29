@@ -17,8 +17,10 @@ video:
   height: 1080
   fps: 30
   language: es
-  duration_seconds: 25
-  template: release-video/index.html
+  duration_seconds: 20
+  template: promo/dictation/stage.html
+  generator: release-video/generate.mjs
+  format: landing
 
 webhook:
   trigger: 'webhook:incoming'
