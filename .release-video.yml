@@ -20,6 +20,10 @@ video:
   duration_seconds: 25
   template: release-video/index.html
 
+webhook:
+  trigger: 'webhook:incoming'
+  secret_header: X-Webhook-Secret
+
 delivery:
   github_release_asset:
     filename: release-video-es.mp4
